@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { parseCheckerSheet, mergeReports, RAW_SHEET_NAMES, type CheckerReport } from '@domain/checador';
@@ -219,7 +220,7 @@ function Review({ companyId }: { companyId: string }) {
             const pend = days.filter(d => d.pending.length).length;
             return (
               <tr key={emp.id} className={`cursor-pointer border-t hover:bg-slate-50 ${openId === emp.id ? 'bg-brand/5' : ''}`} onClick={() => setOpenId(emp.id)}>
-                <td className="px-3 py-2 font-medium text-brand">{emp.full_name}</td>
+                <td className="px-3 py-2 font-medium text-brand">{emp.full_name} <PersonLink kind="employee" id={emp.id} className="ml-1 text-xs text-slate-400">👤</PersonLink></td>
                 <td className="px-3 py-2">{hm(days.reduce((n, d) => n + d.paidMinutes, 0))}</td>
                 <td className="px-3 py-2">{days.filter(d => d.issues.includes('retardo')).length}</td>
                 <td className="px-3 py-2">{days.filter(d => d.issues.includes('falta') && !d.excused).length}</td>

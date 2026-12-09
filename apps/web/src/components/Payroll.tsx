@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { inWarmup } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
@@ -315,7 +316,7 @@ function RunPanel({ companyId, period, run, onChanged, canEdit, canAuth, isDirec
                 const c = conf(l.employee_id);
                 return [
                   <tr key={l.employee_id} className="cursor-pointer border-t hover:bg-slate-50" onClick={() => setOpen(l.employee_id)}>
-                    <td className="px-3 py-2 font-medium"><span className="mr-1 text-xs text-brand">▸</span>{names[l.employee_id] ?? '—'}{l.detail.warnings.length > 0 && <span title={l.detail.warnings.join('\n')} className="ml-1 text-amber-600">⚠</span>}</td>
+                    <td className="px-3 py-2 font-medium"><span className="mr-1 text-xs text-brand">▸</span><PersonLink kind="employee" id={l.employee_id}>{names[l.employee_id] ?? '—'}</PersonLink>{l.detail.warnings.length > 0 && <span title={l.detail.warnings.join('\n')} className="ml-1 text-amber-600">⚠</span>}</td>
                     <td className="px-3 py-2 text-xs">{fdate(l.pay_date)}</td>
                     <td className="px-3 py-2 text-xs">{l.detail.attendedDays} días · {hm(l.detail.paidMinutes)} h{l.detail.retardos ? ` · ${l.detail.retardos} ret.` : ''}{l.detail.faltas ? ` · ${l.detail.faltas} faltas` : ''}</td>
                     <td className="px-3 py-2 text-right">{formatMXN(l.gross_cents)}</td><td className="px-3 py-2 text-right">{formatMXN(l.deduction_cents)}</td>

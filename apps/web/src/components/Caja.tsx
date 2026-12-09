@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
@@ -169,7 +170,7 @@ function Cobrar({ co, methods }: { co: string; methods: Method[] }) {
             <Photo path={s.photo_path} size={28} />{s.full_name}{s.kind === 'prospecto' && <span className="text-xs text-amber-700">prospecto</span>}</button>)}
         </div>}
         {(who || counter) && <div className="space-y-3 rounded-xl bg-white p-4 shadow-sm">
-          <div className="flex items-center gap-3">{who ? <><Photo path={who.photo_path} size={44} /><div><b>{who.full_name}</b>
+          <div className="flex items-center gap-3">{who ? <><Photo path={who.photo_path} size={44} /><div><b><PersonLink kind="student" id={who.id}>{who.full_name}</PersonLink></b>
             {family.length > 1 && <p className="text-xs text-slate-500">Se cobra junto con su familia: {family.filter(f => f.id !== who.id).map(f => f.full_name).join(', ')}</p>}
             {credit > 0 && <p className="text-xs text-green-700">Tiene {money(credit)} a favor</p>}</div></>
             : <input className={`${field} w-64`} placeholder="Nombre del cliente (opcional)" value={customer} onChange={e => setCustomer(e.target.value)} />}
@@ -465,7 +466,7 @@ function Today({ co, methods }: { co: string; methods: Method[] }) {
         <summary className="cursor-pointer font-semibold">Comprobantes del día ({needProof.length} pagos · {sessions.length} cajas)</summary>
         <div className="mt-2 space-y-2">
           {needProof.map(p => { const sale = sales.find(x => x.id === p.sale_id); return <div key={p.id} className="grid gap-1 border-t pt-2 sm:grid-cols-[14rem_1fr]">
-            <div className="text-xs"><b>Recibo {p.receipt_no ?? '—'}</b> · F {sale?.folio}<span className="block">{sale?.student_id ? names[sale.student_id] : sale?.customer_name ?? 'Mostrador'}</span>
+            <div className="text-xs"><b>Recibo {p.receipt_no ?? '—'}</b> · F {sale?.folio}<span className="block">{sale?.student_id ? <PersonLink kind="student" id={sale.student_id}>{names[sale.student_id]}</PersonLink> : sale?.customer_name ?? 'Mostrador'}</span>
               <span className="block">{methods.find(m => m.id === p.payment_method_id)?.name} {money(p.amount_cents)}{p.reference ? ` · ${p.reference}` : ''}</span></div>
             <ProofBox company={co} t={{ target: 'sale_payment', targetId: p.id! }} kinds={[methods.find(m => m.id === p.payment_method_id)?.kind === 'tarjeta' ? 'tarjeta' : 'transferencia', 'otro']} compact /></div>; })}
           {sessions.map(x => <div key={x.id} className="grid gap-1 border-t pt-2 sm:grid-cols-[14rem_1fr]">
@@ -494,7 +495,7 @@ function Today({ co, methods }: { co: string; methods: Method[] }) {
           <tbody>{sales.map(s => <tr key={s.id} className={`border-t ${s.cancelled_at ? 'text-slate-400 line-through' : ''}`}>
             <td className="px-3 py-1.5"><button className="text-brand" onClick={() => setOpen(s.id)}>F {s.folio}</button></td>
             <td className="px-3 py-1.5">{new Date(s.sold_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</td>
-            <td className="px-3 py-1.5">{s.student_id ? names[s.student_id] ?? '…' : s.customer_name ?? 'Mostrador'}</td>
+            <td className="px-3 py-1.5">{s.student_id ? <PersonLink kind="student" id={s.student_id}>{names[s.student_id] ?? '…'}</PersonLink> : s.customer_name ?? 'Mostrador'}</td>
             <td className="px-3 py-1.5 text-xs">{lines.filter(l => l.sale_id === s.id).map(l => l.description).join(' · ')}{s.cancelled_at && <span className="block no-underline">Cancelada: {s.cancel_reason}</span>}</td>
             <td className="px-3 py-1.5 text-xs">{pays.filter(p => p.sale_id === s.id && (p.paid_on ?? date) === date).map(p => `${methods.find(m => m.id === p.payment_method_id)?.name} ${money(p.amount_cents)}`).join(', ')}</td>
             <td className="px-3 py-1.5 text-right">{money(s.total_cents)}{(() => { const pd = pays.filter(p => p.sale_id === s.id).reduce((n, p) => n + Number(p.amount_cents), 0); return pd < s.total_cents && !s.cancelled_at ? <span className="block text-xs text-red-700">debe {money(s.total_cents - pd)}</span> : null; })()}

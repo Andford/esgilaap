@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
@@ -135,8 +136,8 @@ function Detail({ r, ups, names, canManage, onClose, onChanged }: { r: FB; ups: 
         <p className="whitespace-pre-wrap">{r.description}</p>
         <div className="grid gap-1 text-xs text-slate-600 sm:grid-cols-2">
           <p>Fecha: {r.received_on} · {r.channel ?? ''}</p><p>Área: {r.area}</p>
-          <p>Quién: {r.reporter_name ?? 'Anónimo'}{r.reporter_phone ? ` · ${r.reporter_phone}` : ''}</p>{r.student_id && <p>Alumna: {names.st[r.student_id]}</p>}
-          {r.employee_id && <p>Se refiere a: {names.emp[r.employee_id]}</p>}<p>Registró: {r.author_name} · {new Date(r.created_at).toLocaleString('es-MX')}</p>
+          <p>Quién: {r.reporter_name ?? 'Anónimo'}{r.reporter_phone ? ` · ${r.reporter_phone}` : ''}</p>{r.student_id && <p>Alumna: <PersonLink kind="student" id={r.student_id}>{names.st[r.student_id]}</PersonLink></p>}
+          {r.employee_id && <p>Se refiere a: <PersonLink kind="employee" id={r.employee_id}>{names.emp[r.employee_id]}</PersonLink></p>}<p>Registró: {r.author_name} · {new Date(r.created_at).toLocaleString('es-MX')}</p>
         </div>
         <div className="space-y-1 border-t pt-2"><h4 className="text-sm font-semibold">Seguimiento</h4>
           {ups.map(u => <p key={u.id} className="text-sm"><span className="text-xs text-slate-500">{new Date(u.created_at).toLocaleString('es-MX')} · {u.author_name}</span><br />

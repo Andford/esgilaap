@@ -264,6 +264,7 @@ function EmployeeForm({ emp, depts, groups, scheds, onClose, onSaved, onChanged,
         </form>
         {emp && emp.is_head_coach && user && ['director', 'admin', 'rrhh'].includes(user.role) && <HeadCoachPanel emp={emp} />}
         {emp && <NominaPanel emp={emp} scheds={scheds} onChanged={onChanged} />}
+        {emp && <TeachesPanel empId={emp.id} />}
         {emp && (can('followup') || can('followup', 'edit')) && <details className="border-t pt-4"><summary className="cursor-pointer text-sm font-semibold">Seguimiento</summary>
           <div className="pt-2"><PersonFollowUp emp={emp} canWrite={can('followup', 'edit')} /></div></details>}
         {emp && can('payroll_hours') && <WorkSchedulePanel employeeId={emp.id} companyId={emp.company_id} />}
@@ -726,4 +727,32 @@ function NominaPanel({ emp, scheds, onChanged }: { emp: Emp; scheds: Schedule[];
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
     </div>
   );
+}
+
+/** Ficha de un empleado abierta desde otra pantalla (nómina, asistencia, clases…). Muestra lo que el usuario puede ver. */
+export function EmployeeCardById({ id, onClose }: { id: string; onClose: () => void }) {
+  const [d, setD] = useState<{ emp: Emp; depts: Dept[]; groups: Group[]; scheds: Schedule[] } | null>(null); const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const [e, dp, g, ps] = await Promise.all([supabase.from('employees').select(COLS).eq('id', id).maybeSingle(),
+      supabase.from('departments').select('id,company_id,name,is_active').order('name'),
+      supabase.from('groups').select('id,company_id,department_id,name,is_active').order('name'), supabase.from('pay_schedules').select('*')]);
+    if (e.error || !e.data) return setErr(e.error?.message ?? 'No tienes permiso para ver a esta persona o ya no existe.');
+    setD({ emp: e.data as unknown as Emp, depts: (dp.data as Dept[]) ?? [], groups: (g.data as Group[]) ?? [], scheds: (ps.data as Schedule[]) ?? [] });
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+  if (err) return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onClick={onClose}><p className="rounded-xl bg-white p-4 text-sm text-red-700">{err}</p></div>;
+  if (!d) return null;
+  return <EmployeeForm key={d.emp.id} emp={d.emp} depts={d.depts} groups={d.groups} scheds={d.scheds} onClose={onClose} onSaved={onClose} onChanged={load} />;
+}
+
+/** Clases que da (Clases de maestros). */
+function TeachesPanel({ empId }: { empId: string }) {
+  const [rows, setRows] = useState<{ id: string; weekdays: number[]; role: string; from_date: string; to_date: string | null; class_groups: { activity: string; start_time: string; end_time: string } | null }[]>([]);
+  useEffect(() => { supabase.from('class_teachers').select('id,weekdays,role,from_date,to_date,class_groups(activity,start_time,end_time)').eq('employee_id', empId).order('from_date')
+    .then(r => setRows(((r.data ?? []) as unknown as typeof rows).filter(x => !x.to_date || x.to_date >= new Date().toLocaleDateString('en-CA')))); }, [empId]);
+  if (!rows.length) return null;
+  return <div className="space-y-1 border-t pt-4"><h4 className="text-sm font-semibold">Clases que da</h4>
+    {rows.map(r => <p key={r.id} className="text-sm">🤸 {r.class_groups?.activity} {r.class_groups?.start_time}–{r.class_groups?.end_time}
+      <span className="ml-1 text-xs text-slate-500">{r.weekdays.map(d => DAYS[d]).join(', ')}{r.role === 'apoyo' ? ' · apoyo' : ''}</span></p>)}
+    <p className="text-xs text-slate-500">Su llegada a cada clase está en Personal → Clases de maestros.</p></div>;
 }

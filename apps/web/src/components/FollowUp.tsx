@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { isCoachName } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
@@ -184,7 +185,7 @@ function MonthSummary({ inds, emps, depts, onOpen }: { inds: Ind[]; emps: Emp[];
             const ms = marks.filter(m => m.employee_id === e.id); const ns = notes.filter(n => n.employee_id === e.id);
             return (
               <tr key={e.id} className="cursor-pointer border-t hover:bg-slate-50" onClick={() => onOpen(e)}>
-                <td className="px-3 py-2 font-medium">{e.full_name}</td>
+                <td className="px-3 py-2 font-medium"><PersonLink kind="employee" id={e.id}>{e.full_name}</PersonLink></td>
                 {cols.map(i => { if (!applies(i, e)) return <td key={i.id} className="text-center text-slate-300">·</td>;
                   const s = summarize(i, ms); return <td key={i.id} className={`px-2 py-2 text-center ${s.tone}`}>{s.text}</td>; })}
                 <td className="px-2 py-2 text-center">{ns.length ? `${ns.length}${ns.some(n => n.visibility === 'privada') ? ` (${ns.filter(n => n.visibility === 'privada').length} priv.)` : ''}` : '—'}</td>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { formatMXN } from '../lib/money';
@@ -130,7 +131,7 @@ function FamilyBox({ stu, family, siblings, canEdit, onChanged }: { stu: Stu; fa
   return (
     <div className="text-sm">
       {family ? <p><span className="text-slate-500">Familia:</span> <b>{family.name}</b>
-        {siblings.length > 0 && <span className="text-slate-600"> · hermanas: {siblings.map(x => `${x.full_name}${x.company_id !== stu.company_id ? ` (${co(x.company_id)})` : ''}`).join(', ')}</span>}
+        {siblings.length > 0 && <span className="text-slate-600"> · hermanas: {siblings.map((x, i) => <span key={x.id}>{i > 0 && ', '}<PersonLink kind="student" id={x.id}>{x.full_name}</PersonLink>{x.company_id !== stu.company_id ? ` (${co(x.company_id)})` : ''}</span>)}</span>}
         {canEdit && <><button className="ml-2 text-xs text-brand" onClick={() => setOpen(!open)}>Cambiar</button><button className="ml-2 text-xs text-red-600" onClick={() => link(null)}>Quitar de la familia</button></>}</p>
         : canEdit ? <button className="text-xs text-brand" onClick={() => setOpen(!open)}>+ Ligar a una familia (para descuento de hermanos o plan familiar)</button> : null}
       {open && <div className="mt-2 space-y-1 rounded-lg border p-2">

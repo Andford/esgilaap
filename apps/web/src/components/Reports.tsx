@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
@@ -136,7 +137,7 @@ function Moves({ d, month }: { d: Data; month: string }) {
   const m = monthStats(d, month);
   const reasons = new Map<string, number>(); for (const s of m.bajas) reasons.set(s.withdrawal_reason ?? 'Sin motivo', (reasons.get(s.withdrawal_reason ?? 'Sin motivo') ?? 0) + 1);
   const list = (rows: Stu[], date: (s: Stu) => string, extra?: (s: Stu) => string) => <div className="max-h-96 overflow-y-auto">{rows.sort((a, b) => date(a).localeCompare(date(b))).map(s =>
-    <p key={s.id} className="flex justify-between border-b py-1 text-sm last:border-0"><span>{s.full_name}{extra && <span className="ml-1 text-xs text-slate-500">{extra(s)}</span>}</span><span className="text-xs text-slate-500">{date(s)}</span></p>)}
+    <p key={s.id} className="flex justify-between border-b py-1 text-sm last:border-0"><span><PersonLink kind="student" id={s.id}>{s.full_name}</PersonLink>{extra && <span className="ml-1 text-xs text-slate-500">{extra(s)}</span>}</span><span className="text-xs text-slate-500">{date(s)}</span></p>)}
     {!rows.length && <p className="text-sm text-slate-400">Ninguna.</p>}</div>;
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -267,11 +268,11 @@ function Attendance({ ids, month }: { ids: string[]; month: string }) {
 }
 
 function Prospects({ ids, month }: { ids: string[]; month: string }) {
-  interface T { id: string; date: string; attended: boolean | null; students: { full_name: string; kind: string; became_student_on: string | null; source: string | null } }
+  interface T { id: string; student_id: string; date: string; attended: boolean | null; students: { full_name: string; kind: string; became_student_on: string | null; source: string | null } }
   const [rows, setRows] = useState<T[] | null>(null);
   useEffect(() => {
     setRows(null);
-    supabase.from('trial_classes').select('id,date,attended,students!inner(full_name,kind,became_student_on,source)').in('company_id', ids).is('cancelled_at', null)
+    supabase.from('trial_classes').select('id,student_id,date,attended,students!inner(full_name,kind,became_student_on,source)').in('company_id', ids).is('cancelled_at', null)
       .gte('date', `${month}-01`).lte('date', lastDay(month)).order('date').then(r => setRows((r.data as unknown as T[]) ?? []));
   }, [ids.join(','), month]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!rows) return <p className="text-sm text-slate-400">Calculando…</p>;
@@ -287,7 +288,7 @@ function Prospects({ ids, month }: { ids: string[]; month: string }) {
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-2xl bg-white p-4 shadow-sm"><h4 className="mb-2 text-sm font-semibold">Clases muestra del mes</h4>
-          <div className="max-h-96 overflow-y-auto">{rows.map(r => <p key={r.id} className="flex justify-between border-b py-1 text-sm last:border-0"><span>{r.students.full_name}</span>
+          <div className="max-h-96 overflow-y-auto">{rows.map(r => <p key={r.id} className="flex justify-between border-b py-1 text-sm last:border-0"><span><PersonLink kind="student" id={r.student_id}>{r.students.full_name}</PersonLink></span>
             <span className="text-xs">{r.date} · {r.attended === null ? 'sin registrar' : r.attended ? 'vino' : 'no vino'}{r.students.kind === 'alumna' ? ' · ✅ inscrita' : ''}</span></p>)}
             {!rows.length && <p className="text-sm text-slate-400">Sin clases muestra.</p>}</div></div>
         <div className="rounded-2xl bg-white p-4 shadow-sm"><h4 className="mb-3 text-sm font-semibold">¿Cómo se enteraron?</h4>

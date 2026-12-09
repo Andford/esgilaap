@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
@@ -101,7 +102,7 @@ function Arrivals({ co, classes, emps, cts, ccs }: { co: string; classes: Cls[];
           <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Maestro</th><th className="px-3 py-2 text-right">Le tocaban</th><th className="px-3 py-2 text-right">Dio</th>
             <th className="px-3 py-2 text-right">A tiempo</th><th className="px-3 py-2 text-right">Tarde</th><th className="px-3 py-2 text-right">No llegó</th><th className="px-3 py-2 text-right">Suplencias</th></tr></thead>
           <tbody>{rows.map(({ emp, summary: s }) => <tr key={emp.id} className="border-t hover:bg-slate-50">
-            <td className="px-3 py-1.5"><button className="font-medium text-brand hover:underline" onClick={() => setOpen(emp.id)}>{emp.full_name}</button></td>
+            <td className="px-3 py-1.5"><button className="font-medium text-brand hover:underline" onClick={() => setOpen(emp.id)}>{emp.full_name}</button> <PersonLink kind="employee" id={emp.id} className="ml-1 text-xs text-slate-400">👤</PersonLink></td>
             <td className="px-3 py-1.5 text-right">{s.scheduled}{s.covered ? <span className="block text-xs text-slate-400">{s.covered} las dio otra persona</span> : null}</td>
             <td className="px-3 py-1.5 text-right">{s.given}</td><td className="px-3 py-1.5 text-right text-green-700">{s.onTime}</td>
             <td className="px-3 py-1.5 text-right">{s.late ? <span className="rounded bg-amber-100 px-1.5 text-amber-800">{s.late} · {s.lateMin} min</span> : 0}</td>
@@ -145,7 +146,7 @@ function Assign({ classes, emps, cts, canEdit, onChanged }: { classes: Cls[]; em
           <div className="flex items-baseline gap-2"><b>{c.activity}</b><span className="text-xs text-slate-500">{c.start_time}–{c.end_time}</span>
             {!mine.length && <span className="text-xs text-amber-700">sin maestro</span>}
             {canEdit && adding !== c.id && <button className="ml-auto text-xs text-brand" onClick={() => setAdding(c.id)}>+ Asignar</button>}</div>
-          {mine.map(x => <p key={x.id} className="flex flex-wrap items-center gap-2 text-sm">👤 {name(x.employee_id)}<span className="text-xs text-slate-500">{x.weekdays.map(d => WD[d]).join(', ')}{x.role === 'apoyo' ? ' · apoyo' : ''} · desde {x.from_date}{x.to_date ? ` hasta ${x.to_date}` : ''}</span>
+          {mine.map(x => <p key={x.id} className="flex flex-wrap items-center gap-2 text-sm">👤 <PersonLink kind="employee" id={x.employee_id}>{name(x.employee_id)}</PersonLink><span className="text-xs text-slate-500">{x.weekdays.map(d => WD[d]).join(', ')}{x.role === 'apoyo' ? ' · apoyo' : ''} · desde {x.from_date}{x.to_date ? ` hasta ${x.to_date}` : ''}</span>
             {canEdit && <button className="ml-auto text-xs text-slate-500 hover:text-red-600" onClick={() => end(x)}>Ya no la da</button>}</p>)}
           {adding === c.id && <div className="space-y-2 rounded-xl border p-2 text-sm">
             <select className={`${field} w-full`} value={f.employee_id} onChange={e => setF({ ...f, employee_id: e.target.value })}><option value="">Maestro…</option>

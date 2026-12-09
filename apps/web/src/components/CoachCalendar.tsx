@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { inWarmup } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
@@ -251,7 +252,7 @@ function DayPanel({ iso, companyId, coaches, leads, multi, att, canAtt, onClose,
             const d = draft[c.id]; const saved = att[`${c.id}|${iso}`];
             return (
               <tr key={c.id} className="border-t">
-                <td className="py-1.5 font-medium">{c.full_name}</td>
+                <td className="py-1.5 font-medium"><PersonLink kind="employee" id={c.id}>{c.full_name}</PersonLink></td>
                 <td className="text-xs">{leads.some(l => l.employeeId === c.id)
                   ? <b>🔥 Dirige{multi ? ` ${leads.filter(l => l.employeeId === c.id).map(l => l.label).join(' y ')}` : ''}</b> : 'Ayuda activamente'}</td>
                 {canAtt && <>

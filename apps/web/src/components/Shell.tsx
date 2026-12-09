@@ -18,6 +18,9 @@ import Caja from './Caja';
 import Expenses from './Expenses';
 import Reports from './Reports';
 import TeacherClasses from './TeacherClasses';
+import { StudentCardById } from './Students';
+import { EmployeeCardById } from './Employees';
+import { onOpenPerson, type PersonKind } from '../lib/person';
 import Feedback from './Feedback';
 import Settings from './Settings';
 import ProfilePanel, { Avatar } from './ProfilePanel';
@@ -56,6 +59,9 @@ export default function Shell() {
   if (active === 'coaches' || active === 'calentamiento') setActive('calendario');
   const [open, setOpen] = useState(false); const [gear, setGear] = useState(false); const [profile, setProfile] = useState(false);
   useEffect(() => { const h = (e: Event) => setActive((e as CustomEvent<string>).detail); window.addEventListener('esgila:go', h); return () => window.removeEventListener('esgila:go', h); }, [setActive]);
+  // Fichas abiertas desde cualquier pantalla (clic en un nombre)
+  const [person, setPerson] = useState<{ kind: PersonKind; id: string } | null>(null);
+  useEffect(() => onOpenPerson((kind, id) => setPerson({ kind, id })), []);
   const all = MODULES.filter(m => m.visible(auth));
   const nav = all.filter(m => !m.admin && !prefs.menuHidden.includes(m.key));
   const adminMods = all.filter(m => m.admin);
@@ -76,6 +82,12 @@ export default function Shell() {
 
   return (
     <div className="flex min-h-screen">
+      {person?.kind === 'student' && (auth.can('students') || auth.can('billing') || auth.can('cashbox')
+        ? <StudentCardById key={person.id} id={person.id} onClose={() => setPerson(null)} />
+        : <NoAccess onClose={() => setPerson(null)} what="la ficha de alumnas" />)}
+      {person?.kind === 'employee' && (auth.can('employees') || auth.can('payroll') || auth.can('payroll_hours')
+        ? <EmployeeCardById key={person.id} id={person.id} onClose={() => setPerson(null)} />
+        : <NoAccess onClose={() => setPerson(null)} what="los expedientes de empleados" />)}
       {open && <div className="fixed inset-0 z-[45] bg-black/40 md:hidden" onClick={() => setOpen(false)} />}
       <aside className={`fixed inset-y-0 left-0 z-50 flex ${compact ? 'w-[4.5rem]' : 'w-64'} transform flex-col bg-gradient-to-b from-[#1e1b2e] via-[#241f3a] to-[#1a1726] transition md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${open ? '' : '-translate-x-full'}`}>
         <div className={`flex items-center gap-2 px-4 pb-3 pt-5 ${compact ? 'justify-center px-2' : ''}`}>
@@ -139,3 +151,8 @@ export default function Shell() {
   );
 }
 
+
+function NoAccess({ what, onClose }: { what: string; onClose: () => void }) {
+  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="rounded-2xl bg-white p-5 text-sm shadow-xl">No tienes permiso para ver {what}. <button className="ml-2 text-brand" onClick={onClose}>Cerrar</button></div></div>;
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PersonLink } from '../lib/person';
 import { inWarmup } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
@@ -65,7 +66,7 @@ export default function Warmup() {
             const off = days.filter(x => emp.work_days.includes(x.w) && x.iso <= now && marks[`${emp.id}|${x.iso}`] === false).length;
             return (
               <tr key={emp.id} className="border-t">
-                <td className="sticky left-0 whitespace-nowrap bg-white px-3 py-1.5 font-medium">{emp.full_name}</td>
+                <td className="sticky left-0 whitespace-nowrap bg-white px-3 py-1.5 font-medium"><PersonLink kind="employee" id={emp.id}>{emp.full_name}</PersonLink></td>
                 {days.map(x => {
                   const k = `${emp.id}|${x.iso}`; const works = emp.work_days.includes(x.w) && x.iso <= now;
                   return <td key={x.iso} className="px-1 text-center">{works
