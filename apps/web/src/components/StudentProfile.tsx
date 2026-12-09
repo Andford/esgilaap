@@ -8,6 +8,8 @@ const todayMx = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Americ
 export interface StuFull { id: string; company_id: string; evo_id: string | null; full_name: string; phone: string | null; birth_date: string | null;
   enrolled_on: string | null; is_active: boolean; email?: string | null; gender?: string | null; nickname?: string | null; curp?: string | null;
   guardian_name?: string | null; guardian_phone?: string | null; notes?: string | null; source?: string | null; photo_path?: string | null;
+  blood_type?: string | null; allergies?: string | null; medical_conditions?: string | null; medications?: string | null; insurance?: string | null;
+  emergency_name?: string | null; emergency_phone?: string | null; prospect_stage?: string | null; next_contact_on?: string | null; lost_reason?: string | null;
   kind?: 'alumna' | 'prospecto'; became_student_on?: string | null; withdrawn_on?: string | null; withdrawal_reason?: string | null; person_id?: string | null }
 
 export const GENDERS: [string, string][] = [['femenino', 'Femenino'], ['masculino', 'Masculino'], ['otro', 'Otro']];
@@ -53,7 +55,9 @@ export default function StudentProfile({ s, onChanged }: { s: StuFull; onChanged
     setBusy(true); setMsg(null);
     const { error } = await supabase.from('students').update({ full_name: f.full_name.trim(), nickname: f.nickname || null, email: f.email?.trim() || null,
       phone: f.phone || null, birth_date: f.birth_date || null, enrolled_on: f.enrolled_on || null, gender: f.gender || null, curp: f.curp?.trim().toUpperCase() || null,
-      guardian_name: f.guardian_name || null, guardian_phone: f.guardian_phone || null, source: f.source || null, notes: f.notes || null, updated_at: new Date().toISOString() }).eq('id', s.id);
+      guardian_name: f.guardian_name || null, guardian_phone: f.guardian_phone || null, source: f.source || null, notes: f.notes || null,
+      blood_type: f.blood_type || null, allergies: f.allergies?.trim() || null, medical_conditions: f.medical_conditions?.trim() || null, medications: f.medications?.trim() || null,
+      insurance: f.insurance?.trim() || null, emergency_name: f.emergency_name?.trim() || null, emergency_phone: f.emergency_phone?.trim() || null, updated_at: new Date().toISOString() }).eq('id', s.id);
     setBusy(false);
     if (error) return setMsg(error.message.includes('email') ? 'El correo no es válido.' : error.message.includes('curp') ? 'La CURP debe tener 18 caracteres.' : error.message);
     setEditing(false); done();
@@ -88,6 +92,11 @@ export default function StudentProfile({ s, onChanged }: { s: StuFull; onChanged
             {row('ID EVO', st.evo_id)}
             {st.notes && <p className="sm:col-span-3"><span className="text-slate-500">Observaciones:</span> <span className="whitespace-pre-wrap">{st.notes}</span></p>}
           </div>}
+          {!editing && <div className={`mt-2 grid gap-x-4 gap-y-1 rounded-lg p-2 text-sm sm:grid-cols-3 ${st.allergies || st.medical_conditions ? 'bg-red-50' : 'bg-slate-50'}`}>
+            <p className="font-semibold sm:col-span-3">🩺 Salud y emergencia</p>
+            {row('Alergias', st.allergies)}{row('Condiciones médicas', st.medical_conditions)}{row('Medicamentos', st.medications)}
+            {row('Tipo de sangre', st.blood_type)}{row('Seguro médico', st.insurance)}{row('Contacto de emergencia', [st.emergency_name, st.emergency_phone].filter(Boolean).join(' · '))}
+          </div>}
         </div>
       </div>
       {editing && <div className="space-y-2 rounded-lg border p-3">
@@ -100,6 +109,13 @@ export default function StudentProfile({ s, onChanged }: { s: StuFull; onChanged
           <label className="text-xs">Cómo nos conoció<select className={`${field} block w-full`} value={f.source ?? ''} onChange={e => setF({ ...f, source: e.target.value })}>
             <option value="">—</option>{SOURCES.map(x => <option key={x}>{x}</option>)}</select></label>
           {input('guardian_name', 'Mamá/papá o tutor')}{input('guardian_phone', 'Teléfono del tutor')}
+        </div>
+        <p className="pt-1 text-xs font-semibold">🩺 Salud y emergencia</p>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {input('allergies', 'Alergias')}{input('medical_conditions', 'Condiciones médicas')}{input('medications', 'Medicamentos')}
+          <label className="text-xs">Tipo de sangre<select className={`${field} block w-full`} value={f.blood_type ?? ''} onChange={e => setF({ ...f, blood_type: e.target.value })}>
+            <option value="">—</option>{['O+', 'O−', 'A+', 'A−', 'B+', 'B−', 'AB+', 'AB−'].map(x => <option key={x}>{x}</option>)}</select></label>
+          {input('insurance', 'Seguro médico (aseguradora y póliza)')}{input('emergency_name', 'Contacto de emergencia')}{input('emergency_phone', 'Teléfono de emergencia')}
         </div>
         <label className="block text-xs">Observaciones<textarea rows={2} className={`${field} block w-full`} value={f.notes ?? ''} onChange={e => setF({ ...f, notes: e.target.value })} /></label>
         <div className="flex gap-2"><button disabled={busy} className="rounded-lg bg-brand px-3 py-1.5 text-sm text-white" onClick={save}>Guardar</button>

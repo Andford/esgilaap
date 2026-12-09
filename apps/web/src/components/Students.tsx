@@ -6,6 +6,8 @@ import { Modal } from './ui';
 import { parseEvoSheet, type EvoReport } from '@domain/evo';
 import StudentPlans from './StudentPlans';
 import StudentProfile, { Photo, uploadPhoto, GENDERS, SOURCES, type StuFull } from './StudentProfile';
+import { CredentialModal, QrScanner } from './Credential';
+import ProspectFunnel from './ProspectFunnel';
 import StudentAccount, { studentBalance, type Balance } from './StudentAccount';
 import { goTo } from '../lib/nav';
 import { formatMXN } from '../lib/money';
@@ -53,7 +55,7 @@ export default function Students() {
   const { companies, companyId, can } = useAuth();
   const canList = can('students', 'edit'), canNotes = can('students', 'create'), canCfg = can('students', 'configure');
   const settings: [string, string][] = [['clases', 'Clases y duración'], ...(canCfg ? [['importar', 'Importar de EVO'] as [string, string]] : [])];
-  const tabs = [canList && ['lista', 'Pase de lista'], ['semana', 'Asistencia semanal'], ['alumnas', 'Alumnas'], ...settings]
+  const tabs = [canList && ['lista', 'Pase de lista'], ['semana', 'Asistencia semanal'], ['alumnas', 'Alumnas'], ['embudo', 'Prospectos'], ...settings]
     .filter(Boolean) as [string, string][];
   const [tab, setTab] = usePersisted<string>('alumnas.tab', tabs[0][0]);
   const [classes, setClasses] = useState<Cls[]>([]); const [students, setStudents] = useState<Stu[]>([]);
@@ -86,6 +88,7 @@ export default function Students() {
       {current === 'lista' && <RollCall classes={classes} students={students} enr={enr} onOpen={setOpen} />}
       {current === 'semana' && <WeekView classes={classes} students={students} enr={enr} onOpen={setOpen} />}
       {current === 'alumnas' && <StudentList classes={classes} students={students} enr={enr} onOpen={st => { setOpen(st); if (!students.some(x => x.id === st.id)) load(); }} />}
+      {current === 'embudo' && <ProspectFunnel students={students} canEdit={canCfg || can('billing', 'edit') || can('students', 'edit')} onOpen={setOpen} onChanged={load} />}
       {current === 'clases' && <ClassList classes={classes} enr={enr} canCfg={canCfg} onChanged={load} companies={companies} />}
       {current === 'importar' && <EvoImport onDone={() => { load(); setTab('alumnas'); }} />}
       {open && <StudentCard s={open} classes={classes} enr={enr} canNotes={canNotes} canCfg={canCfg} onClose={() => setOpen(null)} onChanged={load} />}
@@ -139,6 +142,13 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
   const pending = list.filter(s => !rec(s.id)).map(s => s.id);
   const present = list.filter(s => rec(s.id)?.arrival).length, absent = list.filter(s => rec(s.id) && !rec(s.id)!.arrival).length;
   const others = students.filter(s => s.is_active && s.company_id === cls?.company_id && !list.some(l => l.id === s.id));
+  const [scan, setScan] = useState(false); const [scanMsg, setScanMsg] = useState<string | null>(null);
+  async function scanned(id: string) {
+    const s = sById.get(id); if (!s) return setScanMsg('Esa credencial no es de esta sucursal o la alumna no está activa.');
+    if (rec(id)?.arrival) return setScanMsg(`${s.full_name} ya estaba registrada.`);
+    await mark([id], () => nowMx());
+    setScanMsg(`✓ ${s.full_name} · ${nowMx()}${!due.includes(id) ? ' (no le tocaba esta clase)' : ''}`);
+  }
 
   return (
     <div className="space-y-3">
@@ -147,6 +157,9 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
         <label className="text-xs">Clase<select className={`${field} block`} value={classId} onChange={e => setClassId(e.target.value)}>
           {!dayClasses.length && <option value="">No hay clases este día</option>}
           {dayClasses.map(c => <option key={c.id} value={c.id}>{c.start_time}–{c.end_time} · {c.activity}</option>)}</select></label>
+        {cls && date === todayMx() && <button className="rounded-xl border px-3 py-2 text-sm" onClick={() => { setScan(true); setScanMsg(null); }}>📷 Escanear credencial</button>}
+        {scan && <QrScanner onCode={scanned} onClose={() => setScan(false)} />}
+        {scanMsg && <p className="w-full rounded-lg bg-slate-50 p-2 text-sm">{scanMsg}</p>}
         {cls && <p className="pb-2 text-sm text-slate-500">{WD[wd]} · {list.length} alumnas · <span className="text-green-700">{present} llegaron</span> · <span className="text-red-700">{absent} faltaron</span> · {pending.length} sin marcar</p>}
       </div>
       {cls && (
@@ -160,6 +173,7 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
                 return (
                   <tr key={s.id} className="border-t">
                     <td className="px-3 py-2"><button className="text-left hover:text-brand" onClick={() => onOpen(s)}>{s.full_name}</button>
+                      {(s.allergies || s.medical_conditions) && <span className="ml-1 cursor-help" title={`Salud: ${[s.allergies && `alergias: ${s.allergies}`, s.medical_conditions].filter(Boolean).join(' · ')}`}>🩺</span>}
                       {trialIds.includes(s.id) ? <span className="ml-2 rounded-full bg-purple-100 px-2 py-0.5 text-xs text-purple-700">clase muestra</span>
                         : !due.includes(s.id) && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700">no le tocaba</span>}</td>
                     <td className="px-3 py-2"><input type="time" className="rounded border px-2 py-1" value={t} onChange={e => setTimes({ ...times, [s.id]: e.target.value })} /></td>
@@ -637,7 +651,7 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
   const [att, setAtt] = useState<Att[]>([]); const [notes, setNotes] = useState<Note[]>([]);
   const [body, setBody] = useState(''); const [msg, setMsg] = useState<string | null>(null);
   const [bal, setBal] = useState<Balance | null>(null); const [log, setLog] = useState<{ action: string; reason: string | null; note: string | null; author_name: string | null; created_at: string; last_month: string | null }[]>([]);
-  const [plan, setPlan] = useState<string>(''); const [withdraw, setWithdraw] = useState(false);
+  const [plan, setPlan] = useState<string>(''); const [withdraw, setWithdraw] = useState(false); const [cred, setCred] = useState(false);
   const canBill = ['view', 'edit', 'configure'].some(x => can('billing', x)) || ['view', 'edit'].some(x => can('cashbox', x));
   const canManage = canCfg || can('billing', 'edit');
   const reloadMe = useCallback(async () => { const r = await supabase.from('students').select('*').eq('id', s0.id).single(); if (r.data) setS(r.data as Stu); }, [s0.id]);
@@ -689,7 +703,8 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
     ...(canNotes || notes.length ? [['notas', `Notas${notes.filter(n => !n.deleted_at).length ? ` (${notes.filter(n => !n.deleted_at).length})` : ''}`] as [string, string]] : []), ['historial', 'Historial']];
   const cur = tabs.some(t => t[0] === tab) ? tab : 'perfil';
 
-  return (
+  return (<>
+    {cred && <CredentialModal s={s} onClose={() => setCred(false)} />}
     <Modal title={<span className="flex items-center gap-3"><Photo path={s.photo_path} size={44} /><span>{s.full_name}
       <span className="block text-xs font-normal text-slate-500">{age(s.birth_date)}{since !== null && s.is_active && s.kind !== 'prospecto' ? ` · alumna desde hace ${since} días` : ''}{plan ? ` · ${plan}` : ''}</span></span></span>} onClose={onClose} wide>
       <div className="flex flex-wrap items-center gap-2">
@@ -697,7 +712,9 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
         {bal && s.kind !== 'prospecto' && <span className={`rounded-full px-3 py-1 text-xs font-semibold ${net > 0 ? 'bg-red-50 text-red-700' : net < 0 ? 'bg-green-50 text-green-700' : 'bg-slate-100 text-slate-600'}`}>
           {net > 0 ? `Debe ${formatMXN(net)}` : net < 0 ? `${formatMXN(-net)} a favor` : 'Sin adeudos'}</span>}
         {!s.is_active && s.withdrawal_reason && <span className="text-xs text-slate-500">Baja {s.withdrawn_on}: {s.withdrawal_reason}</span>}
-        <span className="ml-auto flex gap-2">
+        {(s.allergies || s.medical_conditions) && <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700" title={[s.allergies, s.medical_conditions].filter(Boolean).join(' · ')}>🩺 {s.allergies ? `Alergia: ${s.allergies}` : s.medical_conditions}</span>}
+        <span className="ml-auto flex flex-wrap gap-2">
+          {s.kind !== 'prospecto' && <button className="rounded-xl border px-3 py-1.5 text-sm" onClick={() => setCred(true)}>🪪 Credencial</button>}
           {can('cashbox', 'edit') && s.is_active && <button className="rounded-xl bg-green-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:brightness-110"
             onClick={() => { goTo('caja', { 'caja.preselect': s.id, 'caja.sucursal': JSON.stringify(s.company_id), 'caja.tab': JSON.stringify('cobrar') }); onClose(); }}>🛒 Nueva venta</button>}
           {canManage && s.kind !== 'prospecto' && (s.is_active
@@ -743,7 +760,7 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
         <p className="text-xs text-slate-500">Los cambios de plan, pagos y becas están en sus pestañas.</p>
       </div>}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
-    </Modal>
+    </Modal></>
   );
 }
 
