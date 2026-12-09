@@ -19,6 +19,10 @@ import Expenses from './Expenses';
 import Reports from './Reports';
 import TeacherClasses from './TeacherClasses';
 import Inventory from './Inventory';
+import Home from './Home';
+import Announcements from './Announcements';
+import Chats from './Chats';
+import { useUnread } from '../lib/unread';
 import { StudentCardById } from './Students';
 import { EmployeeCardById } from './Employees';
 import { onOpenPerson, type PersonKind } from '../lib/person';
@@ -65,6 +69,8 @@ export default function Shell() {
   const [person, setPerson] = useState<{ kind: PersonKind; id: string } | null>(null);
   useEffect(() => onOpenPerson((kind, id) => setPerson({ kind, id })), []);
   const all = MODULES.filter(m => m.visible(auth));
+  const unread = useUnread(auth.user?.status === 'active');
+  const badge = (k: string) => k === 'chats' ? unread.chats : k === 'anuncios' ? unread.anuncios : 0;
   const nav = all.filter(m => !m.admin && !prefs.menuHidden.includes(m.key));
   const adminMods = all.filter(m => m.admin);
   const current = all.find(m => m.key === active) ?? nav[0] ?? all[0];
@@ -78,8 +84,10 @@ export default function Shell() {
     <button key={m.key} onClick={() => go(m.key)} title={compact ? m.label : undefined}
       className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[0.92rem] transition
         ${current?.key === m.key ? 'bg-white/15 font-semibold text-white shadow-inner' : 'text-white/70 hover:bg-white/10 hover:text-white'} ${compact ? 'justify-center px-2' : ''}`}>
-      <Icon name={m.icon} className={`h-5 w-5 shrink-0 ${current?.key === m.key ? 'text-white' : 'text-white/60 group-hover:text-white'}`} />
-      {!compact && <span className="truncate">{m.label}</span>}
+      <span className="relative shrink-0"><Icon name={m.icon} className={`h-5 w-5 ${current?.key === m.key ? 'text-white' : 'text-white/60 group-hover:text-white'}`} />
+        {compact && badge(m.key) > 0 && <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full bg-red-500" />}</span>
+      {!compact && <span className="flex-1 truncate">{m.label}</span>}
+      {!compact && badge(m.key) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-red-500 px-1.5 text-[11px] font-semibold text-white">{badge(m.key)}</span>}
     </button>);
 
   return (
@@ -142,7 +150,7 @@ export default function Shell() {
             {current && <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand/10 text-brand"><Icon name={current.icon} className="h-5 w-5" /></span>}
             <h2 className="text-2xl font-semibold tracking-tight">{current?.label}</h2>
           </div>
-          {current?.key === 'empleados' ? <Employees /> : current?.key === 'empresas' ? <Companies /> : current?.key === 'asistencia' ? <Attendance /> : current?.key === 'nomina' ? <Payroll /> : current?.key === 'efectivo' ? <Cash /> : current?.key === 'calentamiento' ? <Warmup /> : current?.key === 'usuarios' ? <Users /> : current?.key === 'calendario' ? <CoachCalendar /> : current?.key === 'config' ? <Settings /> : current?.key === 'alumnas' ? <Students /> : current?.key === 'seguimiento' ? <FollowUp /> : current?.key === 'cobranza' ? <Billing /> : current?.key === 'caja' ? <Caja /> : current?.key === 'gastos' ? <Expenses /> : current?.key === 'reportes' ? <Reports /> : current?.key === 'maestros' ? <TeacherClasses /> : current?.key === 'inventario' ? <Inventory /> : current?.key === 'quejas' ? <Feedback /> : (
+          {current?.key === 'empleados' ? <Employees /> : current?.key === 'empresas' ? <Companies /> : current?.key === 'asistencia' ? <Attendance /> : current?.key === 'nomina' ? <Payroll /> : current?.key === 'efectivo' ? <Cash /> : current?.key === 'calentamiento' ? <Warmup /> : current?.key === 'usuarios' ? <Users /> : current?.key === 'calendario' ? <CoachCalendar /> : current?.key === 'config' ? <Settings /> : current?.key === 'alumnas' ? <Students /> : current?.key === 'seguimiento' ? <FollowUp /> : current?.key === 'cobranza' ? <Billing /> : current?.key === 'caja' ? <Caja /> : current?.key === 'gastos' ? <Expenses /> : current?.key === 'reportes' ? <Reports /> : current?.key === 'maestros' ? <TeacherClasses /> : current?.key === 'inventario' ? <Inventory /> : current?.key === 'quejas' ? <Feedback /> : current?.key === 'inicio' ? <Home modules={nav} /> : current?.key === 'anuncios' ? <Announcements /> : current?.key === 'chats' ? <Chats /> : (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
               <Icon name={current?.icon ?? 'home'} className="mx-auto mb-2 h-8 w-8 text-slate-300" />Este módulo todavía está en construcción.
             </div>)}
@@ -151,7 +159,8 @@ export default function Shell() {
         <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-black/5 bg-[rgb(var(--surface)/0.96)] pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden print:hidden">
           {nav.slice(0, 4).map(m => <button key={m.key} onClick={() => go(m.key)}
             className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10.5px] ${current?.key === m.key ? 'font-semibold text-brand' : 'text-slate-500'}`}>
-            <Icon name={m.icon} className="h-5 w-5" /><span className="w-full truncate text-center">{m.label}</span></button>)}
+            <span className="relative"><Icon name={m.icon} className="h-5 w-5" />{badge(m.key) > 0 && <span className="absolute -right-2 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[9px] font-semibold text-white">{badge(m.key)}</span>}</span>
+            <span className="w-full truncate text-center">{m.label}</span></button>)}
           <button onClick={() => setOpen(true)} className="flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10.5px] text-slate-500">
             <Icon name="menu" className="h-5 w-5" /><span>Más</span></button>
         </nav>

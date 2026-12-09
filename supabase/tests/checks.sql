@@ -1265,3 +1265,57 @@ begin
   reset role;
   raise notice 'OK: conciliación bancaria';
 end $$;
+
+-- 0064: anuncios y chats
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        hc uuid := (select id from public.app_users where email = 'hc@x.com');
+        rh uuid := (select id from public.app_users where email = 'rh@x.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos');
+        a1 uuid; a2 uuid; t uuid; ok boolean; n int;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  insert into public.announcements (company_id, title, body) values (vin, 'Solo Viñedos', 'x') returning id into a1;
+  insert into public.announcements (title, body, requires_ack) values ('Para todos', 'y', true) returning id into a2;
+  if (select author_name from public.announcements where id = a2) is null then raise exception 'sin autor'; end if;
+  ok := false; begin update public.announcements set body = 'z' where id = a2; exception when others then ok := true; end;
+  if not ok then raise exception 'se editó un anuncio'; end if;
+  ok := false; begin update public.announcements set cancelled_at = now() where id = a1; exception when others then ok := true; end;
+  if not ok then raise exception 'retiró sin motivo'; end if;
+  t := public.chat_open_direct(hc);
+  if public.chat_open_direct(hc) <> t then raise exception 'duplicó chat directo'; end if;
+  insert into public.chat_messages (thread_id, body) values (t, 'Hola');
+  reset role;
+
+  perform set_config('request.jwt.claim.sub', hc::text, true);
+  set local role authenticated;
+  if exists (select 1 from public.announcements where id = a1) then raise exception 'HC de CAR vio anuncio de Viñedos'; end if;
+  if not exists (select 1 from public.announcements where id = a2) then raise exception 'HC no ve anuncio general'; end if;
+  ok := false; begin insert into public.announcements (title) values ('no'); exception when others then ok := true; end;
+  if not ok then raise exception 'HC publicó sin permiso'; end if;
+  insert into public.announcement_reads (announcement_id) values (a2);
+  update public.announcement_reads set acknowledged_at = now() where announcement_id = a2;
+  select unread into n from public.chat_inbox() where thread_id = t;
+  if n <> 1 then raise exception 'no leídos HC = %', n; end if;
+  insert into public.chat_messages (thread_id, body) values (t, 'Qué tal');
+  update public.chat_members set last_read_at = clock_timestamp() where thread_id = t and user_id = hc;
+  select unread into n from public.chat_inbox() where thread_id = t;
+  if n <> 0 then raise exception 'no marcó leído'; end if;
+  reset role;
+
+  perform set_config('request.jwt.claim.sub', rh::text, true);
+  set local role authenticated;
+  if exists (select 1 from public.chat_messages where thread_id = t) then raise exception 'otro leyó el chat'; end if;
+  ok := false; begin insert into public.chat_messages (thread_id, body) values (t, 'intruso'); exception when others then ok := true; end;
+  if not ok then raise exception 'otro escribió en el chat'; end if;
+  reset role;
+
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  if (select count(*) from public.announcement_readers(a2)) <> 1 then raise exception 'lectores'; end if;
+  update public.announcements set cancelled_at = now(), cancel_reason = 'ya pasó' where id = a1;
+  if (select cancelled_name from public.announcements where id = a1) is null then raise exception 'retiro sin nombre'; end if;
+  reset role;
+  raise notice 'OK: anuncios y chats';
+end $$;
