@@ -1222,3 +1222,21 @@ begin
   reset role;
   raise notice 'OK: comprobantes';
 end $$;
+
+-- 0061: inventario
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos');
+        pr uuid; sid uuid; ok boolean;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  insert into public.products (company_id, category, name, price_cents, sizes, track_stock) values (vin, 'indumentaria', 'Leotardo prueba inventario', 50000, '{CH,M}', true) returning id into pr;
+  insert into public.stock_moves (company_id, product_id, size, qty, kind, note) values (vin, pr, 'CH', 10, 'entrada', 'compra');
+  ok := false; begin insert into public.stock_moves (company_id, product_id, size, qty, kind) values (vin, pr, 'CH', -1, 'ajuste'); exception when others then ok := true; end;
+  if not ok then raise exception 'ajuste sin motivo'; end if;
+  ok := false; begin insert into public.stock_moves (company_id, product_id, size, qty, kind) values (vin, pr, 'CH', -1, 'venta'); exception when others then ok := true; end;
+  if not ok then raise exception 'venta a mano'; end if;
+  reset role;
+  raise notice 'OK: inventario';
+end $$;

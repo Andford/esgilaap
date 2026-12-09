@@ -23,7 +23,7 @@ interface Session { id: string; company_id: string; opened_by: string; opened_na
   closed_at: string | null; counted_cents: number | null; auto_closed: boolean }
 interface Method { id: string; name: string; kind: string }
 interface Stu { id: string; full_name: string; family_id: string | null; photo_path: string | null; kind: string; is_active: boolean }
-interface Prod { id: string; name: string; category: string; price_cents: number }
+interface Prod { id: string; name: string; category: string; price_cents: number; sizes?: string[] }
 interface Sale { id: string; folio: number; student_id: string | null; customer_name: string | null; sold_at: string; total_cents: number; seller_name: string | null;
   created_by: string; session_id: string | null;
   cancelled_at: string | null; cancel_reason: string | null; note: string | null; cancel_requested_at?: string | null; cancel_request_reason?: string | null;
@@ -92,7 +92,7 @@ function Cobrar({ co, methods }: { co: string; methods: Method[] }) {
   // mes parcial: se cobra por clase desde la fecha elegida, más el recargo según cuántas clases
   const owed = useMemo(() => rawOwed.map(i => partial[i.key] ? applyPartial(i, partial[i.key], tiers) : i), [rawOwed, partial, tiers]);
   const [family, setFamily] = useState<Stu[]>([]); const [credit, setCredit] = useState(0);
-  const [products, setProducts] = useState<Prod[]>([]); const [cart, setCart] = useState<{ p: Prod; qty: number }[]>([]);
+  const [products, setProducts] = useState<Prod[]>([]); const [cart, setCart] = useState<{ p: Prod; qty: number; size: string }[]>([]);
   const [extra, setExtra] = useState({ description: '', amount: '', event_id: '' }); const [others, setOthers] = useState<{ description: string; amount: number; event_id: string }[]>([]);
   const [events, setEvents] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => { supabase.from('events').select('id,name').eq('company_id', co).eq('is_closed', false).order('date', { ascending: false }).then(r => setEvents(r.data ?? [])); }, [co]);
@@ -104,7 +104,7 @@ function Cobrar({ co, methods }: { co: string; methods: Method[] }) {
 
   useEffect(() => {
     Promise.all([supabase.from('students').select('id,full_name,family_id,photo_path,kind,is_active').eq('company_id', co).eq('is_active', true).order('full_name').limit(3000),
-      supabase.from('products').select('id,name,category,price_cents').eq('company_id', co).eq('is_active', true).order('category').order('name')])
+      supabase.from('products').select('id,name,category,price_cents,sizes').eq('company_id', co).eq('is_active', true).is('deleted_at', null).order('category').order('name')])
       .then(([s, p]) => {
         const list = (s.data as Stu[]) ?? []; setStudents(list); setProducts((p.data as Prod[]) ?? []);
         const pre = takeNavData('caja.preselect'); const st = pre ? list.find(x => x.id === pre) : null; if (st) setWho(st);   // "Nueva venta" desde la ficha
@@ -129,8 +129,8 @@ function Cobrar({ co, methods }: { co: string; methods: Method[] }) {
   const lines = useMemo(() => [
     ...owed.filter(i => sel.has(i.key)).map(i => ({ kind: i.kind, student_id: i.studentId, subscription_id: i.subscriptionId ?? null, month: i.month ?? null, year: i.year ?? null,
       description: i.description, base_cents: i.base, discount_cents: i.discount, surcharge_cents: i.surcharge, amount_cents: i.amount, detail: i.detail })),
-    ...cart.map(c => ({ kind: 'producto', student_id: who?.id ?? null, product_id: c.p.id, qty: c.qty, description: `${c.p.name}${c.qty > 1 ? ` × ${c.qty}` : ''}`,
-      base_cents: c.p.price_cents * c.qty, discount_cents: 0, surcharge_cents: 0, amount_cents: c.p.price_cents * c.qty })),
+    ...cart.map(c => ({ kind: 'producto', student_id: who?.id ?? null, product_id: c.p.id, qty: c.qty, description: `${c.p.name}${c.size ? ` (${c.size})` : ''}${c.qty > 1 ? ` × ${c.qty}` : ''}`,
+      base_cents: c.p.price_cents * c.qty, discount_cents: 0, surcharge_cents: 0, amount_cents: c.p.price_cents * c.qty, detail: c.size ? { size: c.size } : {} })),
     ...others.map(o => ({ kind: 'otro', student_id: who?.id ?? null, description: o.description, base_cents: o.amount, discount_cents: 0, surcharge_cents: 0, amount_cents: o.amount, event_id: o.event_id || null })),
   ], [owed, sel, cart, others, who]);
   const total = lines.reduce((n, l) => n + l.amount_cents, 0);
@@ -200,11 +200,13 @@ function Cobrar({ co, methods }: { co: string; methods: Method[] }) {
             {bals.map(b => <Installment key={b.sale_id} b={b} methods={methods} credit={credit} who={family.find(f => f.id === b.student_id)?.full_name ?? ''} onDone={() => who && loadOwed(who, next)} onOpen={setReceipt} />)}</div>}
           <div className="space-y-1">
             <h4 className="text-sm font-semibold">Productos y otros</h4>
-            <select className={`${field} w-full`} value="" onChange={e => { const p = products.find(x => x.id === e.target.value); if (p) setCart(c => c.some(x => x.p.id === p.id) ? c.map(x => x.p.id === p.id ? { ...x, qty: x.qty + 1 } : x) : [...c, { p, qty: 1 }]); }}>
+            <select className={`${field} w-full`} value="" onChange={e => { const p = products.find(x => x.id === e.target.value); if (p) setCart(c => [...c, { p, qty: 1, size: p.sizes?.[0] ?? '' }]); }}>
               <option value="">+ Agregar producto…</option>{products.map(p => <option key={p.id} value={p.id}>{p.name} · {money(p.price_cents)}</option>)}</select>
-            {cart.map(c => <div key={c.p.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{c.p.name}</span>
-              <input type="number" min={1} className="w-16 rounded border px-2 py-1" value={c.qty} onChange={e => setCart(cart.map(x => x.p.id === c.p.id ? { ...x, qty: Math.max(1, +e.target.value) } : x))} />
-              <b className="w-24 text-right">{money(c.p.price_cents * c.qty)}</b><button className="text-xs text-red-600" onClick={() => setCart(cart.filter(x => x.p.id !== c.p.id))}>Quitar</button></div>)}
+            {cart.map((c, ci) => <div key={ci} className="flex flex-wrap items-center gap-2 text-sm"><span className="flex-1">{c.p.name}</span>
+              {(c.p.sizes?.length ?? 0) > 0 && <select className="rounded border px-1 py-1" value={c.size} onChange={e => setCart(cart.map((x, j) => j === ci ? { ...x, size: e.target.value } : x))}>
+                {c.p.sizes!.map(z => <option key={z} value={z}>Talla {z}</option>)}</select>}
+              <input type="number" min={1} className="w-16 rounded border px-2 py-1" value={c.qty} onChange={e => setCart(cart.map((x, j) => j === ci ? { ...x, qty: Math.max(1, +e.target.value) } : x))} />
+              <b className="w-24 text-right">{money(c.p.price_cents * c.qty)}</b><button className="text-xs text-red-600" onClick={() => setCart(cart.filter((_, j) => j !== ci))}>Quitar</button></div>)}
             {others.map((o, i) => <div key={i} className="flex items-center gap-2 text-sm"><span className="flex-1">{o.description}{o.event_id && <span className="ml-1 text-xs text-slate-500">🎪 {events.find(e => e.id === o.event_id)?.name}</span>}</span><b>{money(o.amount)}</b>
               <button className="text-xs text-red-600" onClick={() => setOthers(others.filter((_, j) => j !== i))}>Quitar</button></div>)}
             <div className="flex gap-2"><input className={`${field} flex-1`} placeholder="Otro concepto (ej. inscripción a evento)" value={extra.description} onChange={e => setExtra({ ...extra, description: e.target.value })} />
