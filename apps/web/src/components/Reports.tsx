@@ -32,7 +32,7 @@ export default function Reports() {
   const [tab, setTab] = usePersisted('reportes.tab', 'resumen');
   const [month, setMonth] = useState(todayMx().slice(0, 7));
   const ids = useMemo(() => (co === 'all' ? companies.map(c => c.id) : [co]), [co, companies]);
-  const tabs: [string, string][] = [['resumen', 'Resumen'], ['alumnas', 'Altas y bajas'], ['planes', 'Planes'], ['grupos', 'Ocupación de grupos'], ['asistencia', 'Asistencia'], ['prospectos', 'Prospectos']];
+  const tabs: [string, string][] = [['junta', 'Junta mensual'], ['resumen', 'Resumen'], ['alumnas', 'Altas y bajas'], ['planes', 'Planes'], ['grupos', 'Ocupación de grupos'], ['asistencia', 'Asistencia'], ['prospectos', 'Prospectos']];
   return (
     <div className="space-y-4">
       <ModuleTabs id="reportes" tabs={tabs} value={tab} onChange={setTab} right={<>
@@ -73,6 +73,7 @@ function Body({ tab, ids, month, names }: { tab: string; ids: string[]; month: s
   }, [key, month]); // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <p className="rounded bg-red-50 p-2 text-sm text-red-700">{err}</p>;
   if (!d) return <p className="text-sm text-slate-400">Calculando…</p>;
+  if (tab === 'junta') return <Meeting d={d} ids={ids} month={month} names={names} />;
   if (tab === 'alumnas') return <Moves d={d} month={month} />;
   if (tab === 'planes') return <Plans d={d} month={month} names={names} multi={ids.length > 1} />;
   if (tab === 'grupos') return <Groups ids={ids} month={month} names={names} />;
@@ -294,6 +295,102 @@ function Prospects({ ids, month }: { ids: string[]; month: string }) {
         <div className="rounded-2xl bg-white p-4 shadow-sm"><h4 className="mb-3 text-sm font-semibold">¿Cómo se enteraron?</h4>
           <Bars rows={[...src.entries()].sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label, value }))} /></div>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Junta mensual (imprimible)
+interface Fin { flow: number; other: number; exAdmin: number; exCost: number; exInv: number; payAdmin: number; payCost: number; owedNow: number;
+  fb: { kind: string; status: string }[]; trials: { attended: boolean | null; kind: string }[]; events: { name: string; inc: number; exp: number }[]; attPct: number | null }
+async function loadFin(ids: string[], ym: string): Promise<Fin> {
+  const from = `${ym}-01`, to = lastDay(ym);
+  const [pays, pre, lines, ex, cats, fb, tr, evs, att, bal, ...pay] = await Promise.all([
+    supabase.from('sale_payments').select('amount_cents,sales!inner(company_id,cancelled_at)').in('sales.company_id', ids).is('sales.cancelled_at', null).gte('paid_on', from).lte('paid_on', to),
+    supabase.from('plan_prepayments').select('total_cents').in('company_id', ids).is('cancelled_at', null).gte('paid_on', from).lte('paid_on', to),
+    supabase.from('sale_lines').select('kind,amount_cents,sales!inner(company_id,cancelled_at,sold_on)').in('sales.company_id', ids).is('sales.cancelled_at', null)
+      .not('kind', 'in', '(mensualidad,cambio_plan,saldo_favor)').gte('sales.sold_on', from).lte('sales.sold_on', to),
+    supabase.from('expenses').select('amount_cents,category_id').in('company_id', ids).eq('month', from).is('cancelled_at', null),
+    supabase.from('expense_categories').select('id,kind').in('company_id', ids),
+    supabase.from('parent_feedback').select('kind,status').in('company_id', ids).gte('received_on', from).lte('received_on', to),
+    supabase.from('trial_classes').select('attended,students!inner(kind)').in('company_id', ids).is('cancelled_at', null).gte('date', from).lte('date', to),
+    supabase.from('events').select('id,name').in('company_id', ids).gte('date', from).lte('date', to),
+    supabase.from('student_attendance_latest').select('arrival,extra,annulled').in('company_id', ids).gte('date', from).lte('date', to).eq('annulled', false).eq('extra', false).limit(20000),
+    supabase.from('sale_balances').select('balance_cents').in('company_id', ids).gt('balance_cents', 0),
+    ...ids.map(c => supabase.rpc('payroll_expense', { p_company: c, p_month: from }))]);
+  const sum = (r: { data: unknown }, k = 'amount_cents') => ((r.data ?? []) as Record<string, number>[]).reduce((n, x) => n + Number(x[k]), 0);
+  const kindOf = new Map(((cats.data ?? []) as { id: string; kind: string }[]).map(c => [c.id, c.kind]));
+  const exr = (ex.data ?? []) as { amount_cents: number; category_id: string }[];
+  const exk = (k: string) => exr.filter(e => (kindOf.get(e.category_id) ?? 'administrativo') === k).reduce((n, e) => n + Number(e.amount_cents), 0);
+  const prow = pay.flatMap(r => (r.data ?? []) as { kind: string; gross_cents: number }[]);
+  const evList = (evs.data ?? []) as { id: string; name: string }[];
+  let events: Fin['events'] = [];
+  if (evList.length) {
+    const evIds = evList.map(e => e.id);
+    const [si, se] = await Promise.all([supabase.from('sale_lines').select('event_id,amount_cents,sales!inner(cancelled_at)').in('event_id', evIds).is('sales.cancelled_at', null),
+      supabase.from('expenses').select('event_id,amount_cents').in('event_id', evIds).is('cancelled_at', null)]);
+    events = evList.map(e => ({ name: e.name, inc: ((si.data ?? []) as { event_id: string; amount_cents: number }[]).filter(x => x.event_id === e.id).reduce((n, x) => n + Number(x.amount_cents), 0),
+      exp: ((se.data ?? []) as { event_id: string; amount_cents: number }[]).filter(x => x.event_id === e.id).reduce((n, x) => n + Number(x.amount_cents), 0) }));
+  }
+  const a = (att.data ?? []) as { arrival: string | null }[];
+  return { flow: sum(pays) + sum(pre, 'total_cents'), other: sum(lines), exAdmin: exk('administrativo'), exCost: exk('costo'), exInv: exk('inversion'),
+    payAdmin: prow.filter(r => r.kind === 'administrativo').reduce((n, r) => n + Number(r.gross_cents), 0), payCost: prow.filter(r => r.kind === 'costo').reduce((n, r) => n + Number(r.gross_cents), 0),
+    owedNow: sum(bal, 'balance_cents'), fb: (fb.data ?? []) as Fin['fb'], trials: ((tr.data ?? []) as unknown as { attended: boolean | null; students: { kind: string } }[]).map(t => ({ attended: t.attended, kind: t.students.kind })),
+    events, attPct: a.length ? a.filter(x => x.arrival).length / a.length : null };
+}
+function Meeting({ d, ids, month, names }: { d: Data; ids: string[]; month: string; names: Record<string, string> }) {
+  const [f, setF] = useState<[Fin, Fin] | null>(null); const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { setF(null); Promise.all([loadFin(ids, month), loadFin(ids, addM(month, -1))]).then(setF).catch(e => setErr((e as Error).message)); }, [ids.join(','), month]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (err) return <p className="rounded bg-red-50 p-2 text-sm text-red-700">{err}</p>;
+  if (!f) return <p className="text-sm text-slate-400">Armando el reporte…</p>;
+  const [c, p] = f; const m = monthStats(d, month), pm = monthStats(d, addM(month, -1));
+  const inc = (x: Fin, st: ReturnType<typeof monthStats>) => st.income + x.other;
+  const costs = (x: Fin) => x.exCost + x.payCost, admin = (x: Fin) => x.exAdmin + x.payAdmin;
+  const profit = (x: Fin, st: ReturnType<typeof monthStats>) => inc(x, st) - costs(x) - admin(x);
+  const avg = m.subs.length ? m.income / m.subs.length : 0; const be = avg ? Math.ceil((costs(c) + admin(c)) / avg) : 0;
+  const reasons = new Map<string, number>(); for (const s of m.bajas) reasons.set(s.withdrawal_reason ?? 'Sin motivo', (reasons.get(s.withdrawal_reason ?? 'Sin motivo') ?? 0) + 1);
+  const Row = ({ l, a, b, fmt = String, good = 'up' }: { l: string; a: number; b: number; fmt?: (n: number) => string; good?: 'up' | 'down' }) => {
+    const dlt = a - b; const ok = good === 'up' ? dlt >= 0 : dlt <= 0;
+    return <tr className="border-t"><td className="py-1.5">{l}</td><td className="py-1.5 text-right font-semibold">{fmt(a)}</td><td className="py-1.5 text-right text-slate-500">{fmt(b)}</td>
+      <td className={`py-1.5 text-right text-xs ${dlt === 0 ? 'text-slate-400' : ok ? 'text-green-700' : 'text-red-700'}`}>{dlt === 0 ? '=' : `${dlt > 0 ? '▲' : '▼'} ${fmt(Math.abs(dlt))}`}</td></tr>;
+  };
+  const Sec = ({ t, children }: { t: string; children: React.ReactNode }) => <div className="break-inside-avoid rounded-2xl bg-white p-4 shadow-sm print:border print:shadow-none">
+    <h4 className="mb-1 font-semibold">{t}</h4><table className="w-full text-sm"><thead className="text-xs text-slate-500"><tr><th className="text-left font-normal"></th><th className="text-right font-normal">{ml(month)}</th>
+      <th className="text-right font-normal">{ml(addM(month, -1))}</th><th className="text-right font-normal">cambio</th></tr></thead><tbody>{children}</tbody></table></div>;
+  const pct = (n: number) => `${(n * 100).toFixed(1)} %`;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 print:hidden"><p className="text-sm text-slate-600">Reporte para la junta de {ml(month)} · {ids.map(i => names[i]).join(' + ')}</p>
+        <button className="ml-auto rounded-xl border px-3 py-2 text-sm" onClick={() => window.print()}>🖨️ Imprimir / guardar PDF</button></div>
+      <h2 className="hidden text-xl font-bold print:block">Junta mensual · {ml(month)} · {ids.map(i => names[i]).join(' + ')}</h2>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="Utilidad del mes" value={money(profit(c, m))} sub={`margen ${inc(c, m) ? pct(profit(c, m) / inc(c, m)) : '—'}`} tone={profit(c, m) >= 0 ? 'green' : 'red'} />
+        <Kpi label="Alumnas activas" value={m.active.length} sub={`+${m.altas.length} altas · −${m.bajas.length} bajas`} />
+        <Kpi label="Punto de equilibrio" value={be ? `${be} planes` : '—'} sub={be ? (m.subs.length >= be ? `sobran ${m.subs.length - be}` : `faltan ${be - m.subs.length}`) : ''} tone={be ? (m.subs.length >= be ? 'green' : 'red') : undefined} />
+        <Kpi label="Adeudo por cobrar (hoy)" value={money(c.owedNow)} sub="recibos con saldo" tone={c.owedNow ? 'red' : undefined} />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2 print:grid-cols-2">
+        <Sec t="Alumnas"><Row l="Activas al cierre" a={m.active.length} b={pm.active.length} /><Row l="Altas" a={m.altas.length} b={pm.altas.length} />
+          <Row l="Bajas" a={m.bajas.length} b={pm.bajas.length} good="down" /><Row l="Retención %" a={Math.round(m.retention * 1000) / 10} b={Math.round(pm.retention * 1000) / 10} fmt={n => `${n} %`} />
+          <Row l="Con plan" a={m.withPlan} b={pm.withPlan} />{c.attPct !== null && <Row l="Asistencia a clases %" a={Math.round((c.attPct ?? 0) * 1000) / 10} b={Math.round((p.attPct ?? 0) * 1000) / 10} fmt={n => `${n} %`} />}</Sec>
+        <Sec t="Dinero"><Row l="Venta de planes" a={m.income} b={pm.income} fmt={money} /><Row l="Otras ventas (productos, eventos, anualidad)" a={c.other} b={p.other} fmt={money} />
+          <Row l="Costos (maestros y directos)" a={costs(c)} b={costs(p)} fmt={money} good="down" /><Row l="Gastos administrativos" a={admin(c)} b={admin(p)} fmt={money} good="down" />
+          <Row l="Utilidad" a={profit(c, m)} b={profit(p, pm)} fmt={money} /><Row l="Flujo de caja (lo que entró)" a={c.flow} b={p.flow} fmt={money} />
+          {(c.exInv > 0 || p.exInv > 0) && <Row l="Inversión" a={c.exInv} b={p.exInv} fmt={money} good="down" />}</Sec>
+        <Sec t="Planes"><Row l="Planes activos" a={m.subs.length} b={pm.subs.length} /><Row l="Precio promedio por plan" a={avg} b={pm.subs.length ? pm.income / pm.subs.length : 0} fmt={money} />
+          <Row l="Planes para punto de equilibrio" a={be} b={0} good="down" /></Sec>
+        <Sec t="Prospectos y quejas"><Row l="Clases muestra" a={c.trials.length} b={p.trials.length} /><Row l="Se inscribieron" a={c.trials.filter(t => t.kind === 'alumna').length} b={p.trials.filter(t => t.kind === 'alumna').length} />
+          <Row l="Quejas" a={c.fb.filter(x => x.kind === 'queja').length} b={p.fb.filter(x => x.kind === 'queja').length} good="down" />
+          <Row l="Quejas sin cerrar" a={c.fb.filter(x => x.kind === 'queja' && !['atendida', 'cerrada'].includes(x.status)).length} b={p.fb.filter(x => x.kind === 'queja' && !['atendida', 'cerrada'].includes(x.status)).length} good="down" />
+          <Row l="Sugerencias y felicitaciones" a={c.fb.filter(x => x.kind !== 'queja').length} b={p.fb.filter(x => x.kind !== 'queja').length} /></Sec>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2 print:grid-cols-2">
+        <div className="break-inside-avoid rounded-2xl bg-white p-4 text-sm shadow-sm print:border print:shadow-none"><h4 className="mb-1 font-semibold">Motivos de baja</h4>
+          {[...reasons.entries()].sort((a, b) => b[1] - a[1]).map(([r, n]) => <p key={r} className="flex justify-between"><span>{r}</span><b>{n}</b></p>)}{!m.bajas.length && <p className="text-slate-400">Sin bajas.</p>}</div>
+        <div className="break-inside-avoid rounded-2xl bg-white p-4 text-sm shadow-sm print:border print:shadow-none"><h4 className="mb-1 font-semibold">Eventos del mes</h4>
+          {c.events.map(e => <p key={e.name} className="flex justify-between"><span>{e.name}</span><span>{money(e.inc)} − {money(e.exp)} = <b className={e.inc - e.exp >= 0 ? 'text-green-700' : 'text-red-700'}>{money(e.inc - e.exp)}</b></span></p>)}
+          {!c.events.length && <p className="text-slate-400">Sin eventos con fecha en este mes.</p>}</div>
+      </div>
+      <p className="text-xs text-slate-500 print:hidden">Compara contra el mes anterior. La utilidad usa la venta de planes del mes (aunque se haya pagado antes), otras ventas, la nómina autorizada (maestros como costo, staff como gasto) y los gastos registrados; la inversión va aparte.</p>
     </div>
   );
 }
