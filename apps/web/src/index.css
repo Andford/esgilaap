@@ -91,3 +91,26 @@ tbody tr { transition: background-color .12s; }
   main { padding: 0 !important; }
   html.dark { --bg: 255 255 255; --surface: 255 255 255; --ink: 0 0 0; }
 }
+
+/* =====================================================================
+   Celular
+   ===================================================================== */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+@media (max-width: 640px) {
+  /* Ventanas a pantalla completa */
+  .fixed.inset-0.overflow-y-auto { padding: 0 !important; align-items: stretch !important; }
+  .fixed.inset-0.overflow-y-auto > div { max-width: 100% !important; min-height: 100%; border-radius: 0 !important; }
+  /* Tablas más compactas, siempre con desplazamiento lateral */
+  .overflow-x-auto table { font-size: 0.85rem; }
+  .overflow-x-auto th, .overflow-x-auto td { padding-left: 0.5rem; padding-right: 0.5rem; }
+  .overflow-x-auto { -webkit-overflow-scrolling: touch; }
+  .overflow-x-auto > table { min-width: 100%; }
+  /* Sin zoom automático del iPhone al escribir */
+  input, select, textarea { font-size: 16px !important; }
+  /* Títulos y tarjetas */
+  main h2 { font-size: 1.25rem; }
+  .rounded-2xl.p-4, .rounded-xl.p-4 { padding: 0.85rem; }
+  /* Botones e iconos táctiles */
+  button, a, label { -webkit-tap-highlight-color: transparent; }
+}

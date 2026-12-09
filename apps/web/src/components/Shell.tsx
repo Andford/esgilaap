@@ -111,11 +111,11 @@ export default function Shell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 flex items-center gap-2 border-b border-black/5 bg-[rgb(var(--bg)/0.85)] px-4 py-2.5 backdrop-blur dark:border-white/5 md:px-6">
+        <header className="sticky top-0 z-40 flex items-center gap-2 border-b border-black/5 bg-[rgb(var(--bg)/0.85)] px-3 py-2 sm:px-4 sm:py-2.5 backdrop-blur dark:border-white/5 md:px-6">
           <button className="rounded-lg p-2 hover:bg-slate-100 md:hidden" onClick={() => setOpen(!open)} aria-label="Menú"><Icon name="menu" className="h-5 w-5" /></button>
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1 shadow-sm">
-            <Icon name="building" className="h-4 w-4 text-slate-400" />
-            <select value={auth.companyId} onChange={e => auth.setCompanyId(e.target.value)} className="border-0 bg-transparent py-0.5 pr-6 text-sm font-medium focus:ring-0" aria-label="Sucursal">
+          <div className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1 shadow-sm">
+            <Icon name="building" className="hidden h-4 w-4 text-slate-400 sm:block" />
+            <select value={auth.companyId} onChange={e => auth.setCompanyId(e.target.value)} className="max-w-[9.5rem] border-0 bg-transparent py-0.5 pr-6 text-sm font-medium focus:ring-0 sm:max-w-none" aria-label="Sucursal">
               {showAll && <option value="all">Todas las sucursales</option>}
               {auth.companies.filter(c => c.is_active).map(c => <option key={c.id} value={c.id}>{c.trade_name}</option>)}
             </select>
@@ -135,7 +135,7 @@ export default function Shell() {
             </button>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1500px] flex-1 p-4 md:p-6">
+        <main className="mx-auto w-full min-w-0 max-w-[1500px] flex-1 p-3 pb-24 sm:p-4 md:p-6 md:pb-6">
           <div className="mb-5 flex items-center gap-3">
             {current && <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand/10 text-brand"><Icon name={current.icon} className="h-5 w-5" /></span>}
             <h2 className="text-2xl font-semibold tracking-tight">{current?.label}</h2>
@@ -145,6 +145,14 @@ export default function Shell() {
               <Icon name={current?.icon ?? 'home'} className="mx-auto mb-2 h-8 w-8 text-slate-300" />Este módulo todavía está en construcción.
             </div>)}
         </main>
+        {/* Barra inferior en celular: los primeros módulos del menú (en el orden que cada quien eligió) y "Más" */}
+        <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-black/5 bg-[rgb(var(--surface)/0.96)] pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden print:hidden">
+          {nav.slice(0, 4).map(m => <button key={m.key} onClick={() => go(m.key)}
+            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10.5px] ${current?.key === m.key ? 'font-semibold text-brand' : 'text-slate-500'}`}>
+            <Icon name={m.icon} className="h-5 w-5" /><span className="w-full truncate text-center">{m.label}</span></button>)}
+          <button onClick={() => setOpen(true)} className="flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10.5px] text-slate-500">
+            <Icon name="menu" className="h-5 w-5" /><span>Más</span></button>
+        </nav>
       </div>
       {profile && <ProfilePanel modules={all.filter(m => !m.admin).map(m => ({ key: m.key, label: m.label }))} onClose={() => setProfile(false)} />}
     </div>

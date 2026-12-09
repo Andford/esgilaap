@@ -11,7 +11,7 @@ export function Modal({ title, onClose, children, wide }: { title: React.ReactNo
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/40 p-4 print:static print:bg-white" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`w-full ${wide ? 'max-w-5xl' : 'max-w-2xl'} space-y-4 rounded-2xl bg-white p-5 shadow-xl`}>
-        <div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">{title}</h3>
+        <div className="sticky top-0 z-10 -mx-5 -mt-5 flex items-center justify-between gap-3 rounded-t-2xl bg-white px-5 pb-2 pt-5 sm:static sm:m-0 sm:p-0"><h3 className="min-w-0 truncate text-lg font-semibold">{title}</h3>
           <button onClick={onClose} aria-label="Cerrar" className="text-2xl leading-none text-slate-500 hover:text-slate-800">×</button></div>
         {children}
       </div>
@@ -70,14 +70,14 @@ export function ModuleTabs({ id, tabs, settings = [], value, onChange, right }: 
   const inSettings = settings.find(s => s[0] === value);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex flex-wrap gap-1 rounded-2xl bg-slate-100 p-1">
+      <div className="no-scrollbar -mx-1 flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-slate-100 p-1 sm:mx-0 sm:flex-wrap">
         {ordered.map(([k, l]) => <button key={k} draggable onDragStart={() => setDrag(k)} onDragOver={e => e.preventDefault()} onDrop={() => drop(k)} onDragEnd={() => setDrag(null)}
           onClick={() => onChange(k)} title="Arrastra para acomodar"
-          className={`rounded-xl px-3.5 py-1.5 text-sm transition ${value === k ? 'bg-white font-semibold text-brand shadow-sm' : 'text-slate-600 hover:text-slate-900'} ${drag === k ? 'opacity-40' : ''}`}>{l}</button>)}
+          className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-sm transition ${value === k ? 'bg-white font-semibold text-brand shadow-sm' : 'text-slate-600 hover:text-slate-900'} ${drag === k ? 'opacity-40' : ''}`}>{l}</button>)}
       </div>
       {inSettings && <span className="flex items-center gap-1.5 rounded-xl bg-brand/10 px-3 py-1.5 text-sm font-semibold text-brand">
         <Icon name="gear" className="h-4 w-4" />{inSettings[1]}<button onClick={() => onChange(ordered[0][0])} aria-label="Cerrar ajustes"><Icon name="x" className="h-3.5 w-3.5" /></button></span>}
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         {right}
         {settings.length > 0 && <Dropdown open={gear} onClose={() => setGear(false)} button={
           <button onClick={() => setGear(!gear)} title="Ajustes de este módulo" className={`grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white transition hover:bg-slate-50 ${inSettings ? 'text-brand' : 'text-slate-500'}`}>
