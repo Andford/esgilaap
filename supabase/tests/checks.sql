@@ -1240,3 +1240,28 @@ begin
   reset role;
   raise notice 'OK: inventario';
 end $$;
+
+-- 0063: conciliación bancaria
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos');
+        pay uuid; mv uuid; mv2 uuid; ok boolean;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  select p.id into pay from public.sale_payments p join public.sales s on s.id = p.sale_id where s.company_id = vin and s.cancelled_at is null limit 1;
+  insert into public.bank_movements (company_id, moved_on, description, amount_cents) values (vin, '2026-12-01', 'SPEI prueba', 1000) returning id into mv;
+  insert into public.bank_movements (company_id, moved_on, description, amount_cents) values (vin, '2026-12-01', 'SPEI prueba 2', 1000) returning id into mv2;
+  perform public.bank_link(mv, array[pay]);
+  if (select status from public.bank_movements where id = mv) <> 'conciliado' then raise exception 'no concilió'; end if;
+  ok := false; begin perform public.bank_link(mv2, array[pay]); exception when others then ok := true; end;
+  if not ok then raise exception 'cobro conciliado dos veces'; end if;
+  ok := false; begin update public.bank_movements set amount_cents = 5 where id = mv; exception when others then ok := true; end;
+  if not ok then raise exception 'editó monto del banco'; end if;
+  ok := false; begin update public.bank_movements set status = 'ignorado' where id = mv2; exception when others then ok := true; end;
+  if not ok then raise exception 'ignoró sin nota'; end if;
+  perform public.bank_link(mv, '{}');
+  if (select count(*) from public.bank_links where movement_id = mv) <> 0 then raise exception 'no deshizo'; end if;
+  reset role;
+  raise notice 'OK: conciliación bancaria';
+end $$;

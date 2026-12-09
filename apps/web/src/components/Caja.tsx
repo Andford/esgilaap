@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import BankReconcile from './BankReconcile';
 import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
@@ -55,7 +56,7 @@ export default function Caja() {
     setMsg(null); const { error } = await supabase.rpc('open_cash', { p_company: co, p_opening: toCents(opening) });
     if (error) setMsg(error.message); else { setOpening(''); loadSession(); }
   }
-  const tabs: [string, string][] = [...(canSell ? [['cobrar', 'Cobrar'] as [string, string]] : []), ['hoy', 'Hoy · flujo de caja'], ['adeudos', 'Adeudos'], ['avisos', 'Avisos de pago']];
+  const tabs: [string, string][] = [...(canSell ? [['cobrar', 'Cobrar'] as [string, string]] : []), ['hoy', 'Hoy · flujo de caja'], ['adeudos', 'Adeudos'], ['avisos', 'Avisos de pago'], ...(can('cashbox', 'configure') ? [['conciliacion', 'Conciliación bancaria'] as [string, string]] : [])];
   const canImport = can('cashbox', 'configure') || can('billing', 'configure');
   const current = tabs.some(t => t[0] === tab) || (tab === 'importar' && canImport) || (tab === 'terminales' && can('cashbox', 'configure')) ? tab : tabs[0][0];
   return (
@@ -75,6 +76,7 @@ export default function Caja() {
       <ModuleTabs id="caja" tabs={tabs} settings={[...(canImport ? [['importar', 'Importar historial de EVO'] as [string, string]] : []), ...(can('cashbox', 'configure') ? [['terminales', 'Terminales de tarjeta'] as [string, string]] : [])]} value={current} onChange={setTab} />
       {co && current === 'importar' && <EvoSalesImport co={co} />}
       {co && current === 'terminales' && <Terminals co={co} />}
+      {co && current === 'conciliacion' && <BankReconcile co={co} />}
       {co && current === 'cobrar' && (session ? <Cobrar co={co} methods={methods} /> : <p className="rounded-xl border border-dashed bg-white p-4 text-sm text-slate-500">Abre tu caja para cobrar.</p>)}
       {co && current === 'hoy' && <Today co={co} methods={methods} />}
       {co && current === 'adeudos' && <Debts co={co} />}
