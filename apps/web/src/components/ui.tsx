@@ -70,10 +70,10 @@ export function ModuleTabs({ id, tabs, settings = [], value, onChange, right }: 
   const inSettings = settings.find(s => s[0] === value);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="no-scrollbar -mx-1 flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-slate-100 p-1 sm:mx-0 sm:flex-wrap">
+      <div className="flex max-w-full flex-wrap gap-1 rounded-2xl bg-slate-100 p-1">
         {ordered.map(([k, l]) => <button key={k} draggable onDragStart={() => setDrag(k)} onDragOver={e => e.preventDefault()} onDrop={() => drop(k)} onDragEnd={() => setDrag(null)}
           onClick={() => onChange(k)} title="Arrastra para acomodar"
-          className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-sm transition ${value === k ? 'bg-white font-semibold text-brand shadow-sm' : 'text-slate-600 hover:text-slate-900'} ${drag === k ? 'opacity-40' : ''}`}>{l}</button>)}
+          className={`whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[13px] transition sm:px-3.5 sm:text-sm ${value === k ? 'bg-white font-semibold text-brand shadow-sm' : 'text-slate-600 hover:text-slate-900'} ${drag === k ? 'opacity-40' : ''}`}>{l}</button>)}
       </div>
       {inSettings && <span className="flex items-center gap-1.5 rounded-xl bg-brand/10 px-3 py-1.5 text-sm font-semibold text-brand">
         <Icon name="gear" className="h-4 w-4" />{inSettings[1]}<button onClick={() => onChange(ordered[0][0])} aria-label="Cerrar ajustes"><Icon name="x" className="h-3.5 w-3.5" /></button></span>}

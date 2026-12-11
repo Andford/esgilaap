@@ -112,7 +112,7 @@ export default function Home({ modules }: { modules: { key: string; label: strin
     <div className="space-y-5">
       <div>
         <p className="text-xl font-semibold">{hello}{first ? `, ${first}` : ''} 👋</p>
-        <p className="text-sm capitalize text-slate-500">{new Date().toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long' })}</p>
+        <p className="text-sm text-slate-500 first-letter:uppercase">{new Date().toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long' })}</p>
       </div>
 
       {(chats > 0 || anuncios > 0) && <div className="flex flex-wrap gap-2">

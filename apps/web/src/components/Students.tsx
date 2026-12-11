@@ -8,6 +8,8 @@ import StudentPlans from './StudentPlans';
 import StudentProfile, { Photo, uploadPhoto, GENDERS, SOURCES, type StuFull } from './StudentProfile';
 import { CredentialModal, QrScanner } from './Credential';
 import ProspectFunnel from './ProspectFunnel';
+import PeopleImport from './PeopleImport';
+import { Groups } from './Billing';
 import StudentAccount, { studentBalance, type Balance } from './StudentAccount';
 import { goTo } from '../lib/nav';
 import { formatMXN } from '../lib/money';
@@ -54,7 +56,7 @@ function rosterFor(enr: Enr[], classId: string, date: string) {
 export default function Students() {
   const { companies, companyId, can } = useAuth();
   const canList = can('students', 'edit'), canNotes = can('students', 'create'), canCfg = can('students', 'configure');
-  const settings: [string, string][] = [['clases', 'Clases y duración'], ...(canCfg ? [['importar', 'Importar de EVO'] as [string, string]] : [])];
+  const settings: [string, string][] = [['clases', 'Grupos por disciplina'], ...(canCfg ? [['importar', 'Importar listas de EVO'] as [string, string], ['bajas', 'Importar bajas, prospectos y activas'] as [string, string]] : [])];
   const tabs = [canList && ['lista', 'Pase de lista'], ['semana', 'Asistencia semanal'], ['alumnas', 'Alumnas'], ['embudo', 'Prospectos'], ...settings]
     .filter(Boolean) as [string, string][];
   const [tab, setTab] = usePersisted<string>('alumnas.tab', tabs[0][0]);
@@ -64,7 +66,7 @@ export default function Students() {
 
   const load = useCallback(async () => {
     setError(null);
-    let c = supabase.from('class_groups_v').select('*').order('activity').order('start_time');
+    let c = supabase.from('class_groups_v').select('*').is('deleted_at', null).order('activity').order('start_time');
     let s = supabase.from('students').select('*').order('full_name').limit(2000);
     let e = supabase.from('student_enrollments').select('student_id,class_id,month,weekdays').limit(10000);
     if (companyId !== 'all') { c = c.eq('company_id', companyId); s = s.eq('company_id', companyId); e = e.eq('company_id', companyId); }
@@ -89,7 +91,8 @@ export default function Students() {
       {current === 'semana' && <WeekView classes={classes} students={students} enr={enr} onOpen={setOpen} />}
       {current === 'alumnas' && <StudentList classes={classes} students={students} enr={enr} onOpen={st => { setOpen(st); if (!students.some(x => x.id === st.id)) load(); }} />}
       {current === 'embudo' && <ProspectFunnel students={students} canEdit={canCfg || can('billing', 'edit') || can('students', 'edit')} onOpen={setOpen} onChanged={load} />}
-      {current === 'clases' && <ClassList classes={classes} enr={enr} canCfg={canCfg} onChanged={load} companies={companies} />}
+      {current === 'clases' && <GroupsHere canCfg={canCfg || can('billing', 'configure')} onChanged={load} />}
+      {current === 'bajas' && <PeopleImport onDone={load} />}
       {current === 'importar' && <EvoImport onDone={() => { load(); setTab('alumnas'); }} />}
       {open && <StudentCard s={open} classes={classes} enr={enr} canNotes={canNotes} canCfg={canCfg} onClose={() => setOpen(null)} onChanged={load} />}
     </div>
@@ -103,7 +106,7 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
   const [trials, setTrials] = useState<Trial[]>([]);
   useEffect(() => { supabase.from('trial_classes').select('id,student_id,class_id,date,attended').eq('date', date).is('cancelled_at', null).then(r => setTrials((r.data as Trial[]) ?? [])); }, [date]);
   const [times, setTimes] = useState<Record<string, string>>({}); const [adding, setAdding] = useState(''); const [busy, setBusy] = useState(false);
-  const [addTime, setAddTime] = useState('');
+  const [addTime, setAddTime] = useState(''); const [addQ, setAddQ] = useState(''); const [editT, setEditT] = useState<string | null>(null);
   const wd = dow(date);
   // Clases con alumnas ese día de la semana, la más cercana a la hora actual primero.
   const dayClasses = useMemo(() => classes.filter(c => c.is_active && (rosterFor(enr, c.id, date).some(e => e.weekdays.includes(wd)) || trials.some(t => t.class_id === c.id))), [classes, enr, date, wd, trials]);
@@ -129,7 +132,6 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
   const extras = att.filter(a => !a.annulled && !due.includes(a.student_id)).map(a => a.student_id);
   const list = [...due, ...extras].map(id => sById.get(id)).filter(Boolean).sort((a, b) => a!.full_name.localeCompare(b!.full_name)) as Stu[];
   const rec = (id: string) => att.find(a => a.student_id === id && !a.annulled);
-  const defTime = date === todayMx() ? nowMx() : (cls?.start_time ?? '00:00');
 
   async function mark(ids: string[], arrival: (id: string) => string | null, annulled = false) {
     if (!cls || !ids.length) return; setBusy(true); setMsg(null);
@@ -162,48 +164,46 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
         {scanMsg && <p className="w-full rounded-lg bg-slate-50 p-2 text-sm">{scanMsg}</p>}
         {cls && <p className="pb-2 text-sm text-slate-500">{WD[wd]} · {list.length} alumnas · <span className="text-green-700">{present} llegaron</span> · <span className="text-red-700">{absent} faltaron</span> · {pending.length} sin marcar</p>}
       </div>
+      {cls && list.length > 0 && <div className="flex flex-wrap gap-2">
+        {pending.length > 0 && <button disabled={busy} className="rounded-xl bg-green-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50" onClick={() => mark(pending, id => times[id] ?? cls.start_time)}>✓ Llegaron todas ({pending.length})</button>}
+        {pending.length > 0 && <button disabled={busy} className="rounded-xl border border-red-300 px-3 py-2 text-sm text-red-700 disabled:opacity-50" onClick={() => mark(pending, () => null)}>✗ Faltaron las sin marcar</button>}
+      </div>}
       {cls && (
-        <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr>
-              <th className="px-3 py-2">Alumna</th><th className="px-3 py-2">Hora de llegada</th><th className="px-3 py-2">Estado</th><th className="px-3 py-2"></th></tr></thead>
-            <tbody>
-              {list.map(s => {
-                const r = rec(s.id); const t = times[s.id] ?? r?.arrival ?? defTime;
-                return (
-                  <tr key={s.id} className="border-t">
-                    <td className="px-3 py-2"><button className="text-left hover:text-brand" onClick={() => onOpen(s)}>{s.full_name}</button>
-                      {(s.allergies || s.medical_conditions) && <span className="ml-1 cursor-help" title={`Salud: ${[s.allergies && `alergias: ${s.allergies}`, s.medical_conditions].filter(Boolean).join(' · ')}`}>🩺</span>}
-                      {trialIds.includes(s.id) ? <span className="ml-2 rounded-full bg-purple-100 px-2 py-0.5 text-xs text-purple-700">clase muestra</span>
-                        : !due.includes(s.id) && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700">no le tocaba</span>}</td>
-                    <td className="px-3 py-2"><input type="time" className="rounded border px-2 py-1" value={t} onChange={e => setTimes({ ...times, [s.id]: e.target.value })} /></td>
-                    <td className="px-3 py-2">{!r ? <span className="text-slate-400">sin marcar</span> : r.arrival
-                      ? <span className="text-green-700">✓ llegó {r.arrival}{r.arrival > cls.start_time ? <span className="ml-1 text-amber-700">(tarde)</span> : null}
-                          {(() => { const reg = new Date(r.created_at).toLocaleTimeString('en-GB', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
-                            return reg !== r.arrival ? <span className="block text-[11px] text-slate-400">registrado {date === todayMx() ? '' : `${new Date(r.created_at).toLocaleDateString('es-MX')} `}a las {reg}</span> : null; })()}</span>
-                      : <span className="text-red-700">✗ faltó</span>}</td>
-                    <td className="space-x-2 whitespace-nowrap px-3 py-2 text-right">
-                      <button disabled={busy} className="rounded-lg bg-green-600 px-3 py-1 text-white disabled:opacity-50" onClick={() => mark([s.id], () => t)}>Llegó</button>
-                      <button disabled={busy} className="rounded-lg border border-red-300 px-3 py-1 text-red-700 disabled:opacity-50" onClick={() => mark([s.id], () => null)}>Faltó</button>
-                      {r && !due.includes(s.id) && <button disabled={busy} className="text-xs text-slate-500" onClick={() => mark([s.id], () => null, true)}>Quitar</button>}
-                    </td>
-                  </tr>);
-              })}
-              {!list.length && <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">Nadie tiene esta clase este día</td></tr>}
-            </tbody>
-          </table>
+        <div className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white shadow-sm">
+          {list.map(s => {
+            const r = rec(s.id); const t = times[s.id] ?? r?.arrival ?? cls.start_time; const came = !!r?.arrival, missed = !!r && !r.arrival;
+            return (
+              <div key={s.id} className={`flex flex-nowrap items-center gap-2 px-3 py-2 ${came ? 'bg-green-50/60' : missed ? 'bg-red-50/60' : ''}`}>
+                <div className="min-w-0 flex-1">
+                  <button className="text-left text-sm font-medium hover:text-brand" onClick={() => onOpen(s)}>{s.full_name}</button>
+                  {(s.allergies || s.medical_conditions) && <span className="ml-1 cursor-help" title={`Salud: ${[s.allergies && `alergias: ${s.allergies}`, s.medical_conditions].filter(Boolean).join(' · ')}`}>🩺</span>}
+                  {trialIds.includes(s.id) ? <span className="ml-1 rounded-full bg-purple-100 px-2 py-0.5 text-[11px] text-purple-700">muestra</span>
+                    : !due.includes(s.id) && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-700">no le tocaba</span>}
+                  {editT === s.id
+                    ? <span className="mt-1 flex items-center gap-1 text-xs">llegó a las <input type="time" autoFocus className="rounded border px-1 py-0.5" value={t}
+                        onChange={e => setTimes({ ...times, [s.id]: e.target.value })} onBlur={() => { setEditT(null); if (came && times[s.id] && times[s.id] !== r?.arrival) mark([s.id], () => times[s.id]); }} /></span>
+                    : <button className={`block text-xs ${came && r!.arrival! > cls.start_time ? 'text-amber-700' : 'text-slate-400'}`} onClick={() => setEditT(s.id)}>
+                        🕐 {came ? r!.arrival : t}{came && r!.arrival! > cls.start_time ? ' · tarde' : ''}{!came ? ' (cambiar hora)' : ''}</button>}
+                </div>
+                <button disabled={busy} aria-label="Llegó" className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl font-bold transition disabled:opacity-50 ${came ? 'bg-green-600 text-white' : 'border-2 border-green-200 text-green-600 hover:bg-green-50'}`}
+                  onClick={() => mark([s.id], () => t)}>✓</button>
+                <button disabled={busy} aria-label="Faltó" className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl font-bold transition disabled:opacity-50 ${missed ? 'bg-red-600 text-white' : 'border-2 border-red-200 text-red-500 hover:bg-red-50'}`}
+                  onClick={() => mark([s.id], () => null)}>✗</button>
+                {r && !due.includes(s.id) && <button disabled={busy} className="text-xs text-slate-400 underline" onClick={() => mark([s.id], () => null, true)}>quitar</button>}
+              </div>);
+          })}
+          {!list.length && <p className="px-3 py-6 text-center text-sm text-slate-400">Nadie tiene esta clase este día</p>}
         </div>)}
       {cls && (
-        <div className="flex flex-wrap items-center gap-2">
-          {pending.length > 0 && <button disabled={busy} className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700" onClick={() => mark(pending, () => null)}>Marcar falta a las {pending.length} sin marcar</button>}
-          <select className={field} value={adding} onChange={e => setAdding(e.target.value)}>
-            <option value="">+ Llegó alguien que no le tocaba…</option>
-            {others.map(s => <option key={s.id} value={s.id}>{s.full_name}</option>)}</select>
-          {adding && <><label className="flex items-center gap-1 text-sm">llegó a las<input type="time" className="rounded border px-2 py-1.5" value={addTime || defTime} onChange={e => setAddTime(e.target.value)} /></label>
-            <button disabled={busy} className="rounded-lg bg-brand px-3 py-2 text-sm text-white" onClick={() => { const t = addTime || defTime; mark([adding], () => t); setAdding(''); setAddTime(''); }}>Agregar</button></>}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2 shadow-sm">
+          <input list="rc-others" className={`${field} min-w-0 flex-1`} placeholder="+ Llegó alguien que no le tocaba (escribe su nombre)" value={addQ}
+            onChange={e => { setAddQ(e.target.value); const m = others.find(o => o.full_name === e.target.value); setAdding(m?.id ?? ''); }} />
+          <datalist id="rc-others">{others.map(s => <option key={s.id} value={s.full_name} />)}</datalist>
+          {adding && <><label className="flex items-center gap-1 text-sm">a las<input type="time" className="rounded border px-2 py-1.5" value={addTime || cls.start_time} onChange={e => setAddTime(e.target.value)} /></label>
+            <button disabled={busy} className="rounded-lg bg-brand px-3 py-2 text-sm text-white" onClick={() => { const t = addTime || cls.start_time; mark([adding], () => t); setAdding(''); setAddQ(''); setAddTime(''); }}>Agregar</button></>}
         </div>)}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
-      <p className="text-xs text-slate-500">La hora sale con la hora actual de México; cámbiala antes de marcar si llegó a otra hora. Si te equivocas, vuelve a marcar: queda la última.</p>
+      <p className="text-xs text-slate-500">✓ registra la llegada con la hora de inicio de la clase; toca 🕐 para anotar otra hora. Si te equivocas, vuelve a marcar: queda la última.</p>
     </div>
   );
 }
@@ -523,43 +523,15 @@ function StudentList({ classes, students, enr, onOpen }: { classes: Cls[]; stude
 }
 
 // ---------------------------------------------------------------- Clases
-function ClassList({ classes, enr, canCfg, onChanged, companies }:
-  { classes: Cls[]; enr: Enr[]; canCfg: boolean; onChanged: () => void; companies: { id: string; trade_name: string }[] }) {
-  const [msg, setMsg] = useState<string | null>(null); const today = todayMx();
-  async function patch(c: Cls, p: Partial<Cls>) {
-    const { error } = await supabase.from('class_groups').update(p).eq('id', c.id);
-    if (error) setMsg(error.message); else onChanged();
-  }
+function GroupsHere({ canCfg, onChanged }: { canCfg: boolean; onChanged: () => void }) {
+  const { companies, companyId } = useAuth();
+  const [co, setCo] = useState(companyId !== 'all' ? companyId : companies[0]?.id ?? '');
+  useEffect(() => { if (companyId !== 'all') setCo(companyId); }, [companyId]);
+  useEffect(() => () => onChanged(), []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="space-y-2">
-      <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Clase</th><th className="px-3 py-2">Sucursal</th>
-            <th className="px-3 py-2">Horario</th><th className="px-3 py-2">Días</th><th className="px-3 py-2">Alumnas</th><th className="px-3 py-2">Duración</th><th className="px-3 py-2">Activa</th></tr></thead>
-          <tbody>{classes.map(c => {
-            const r = rosterFor(enr, c.id, today); const days = [...new Set(r.flatMap(e => e.weekdays))].sort();
-            return (
-              <tr key={c.id} className="border-t">
-                <td className="px-3 py-2 font-medium">{c.activity}</td>
-                <td className="px-3 py-2">{companies.find(x => x.id === c.company_id)?.trade_name ?? ''}</td>
-                <td className="px-3 py-2">{c.start_time}–{c.end_time}</td>
-                <td className="px-3 py-2">{days.map(w => WD[w]).join(', ') || '—'}</td>
-                <td className="px-3 py-2">{r.length}</td>
-                <td className="px-3 py-2">{canCfg ? (
-                  <select className="rounded border px-2 py-1" value={c.duration_override_min ?? ''}
-                    onChange={e => patch(c, { duration_override_min: e.target.value ? +e.target.value : null })}>
-                    <option value="">{durLabel(c.detected_min)} (de EVO)</option>
-                    {[45, 60, 90, 120, 150, 180].filter(m => m !== c.detected_min).map(m => <option key={m} value={m}>{durLabel(m)} (excepción)</option>)}
-                  </select>) : <>{durLabel(c.duration_min)}{c.duration_override_min ? ' (excepción)' : ''}</>}</td>
-                <td className="px-3 py-2"><input type="checkbox" disabled={!canCfg} checked={c.is_active} onChange={e => patch(c, { is_active: e.target.checked })} /></td>
-              </tr>);
-          })}
-            {!classes.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-slate-400">Las clases se crean solas al importar de EVO.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
-      <p className="text-xs text-slate-500">La duración se toma del horario de EVO (inicio a fin). Si una clase dura distinto en la realidad, ponle una excepción; al volver a importar se respeta.</p>
+    <div className="space-y-3">
+      {companyId === 'all' && <select className={field} value={co} onChange={e => setCo(e.target.value)}>{companies.map(c => <option key={c.id} value={c.id}>{c.trade_name}</option>)}</select>}
+      {co && <Groups key={co} co={co} canCfg={canCfg} />}
     </div>
   );
 }

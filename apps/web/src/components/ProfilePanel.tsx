@@ -14,8 +14,8 @@ export function Avatar({ path, name, size = 32 }: { path?: string | null; name: 
     supabase.storage.from('avatars').createSignedUrl(path, 3600 * 12).then(r => { if (r.data?.signedUrl) { urlCache.set(path, r.data.signedUrl); setUrl(r.data.signedUrl); } });
   }, [path]);
   const initials = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('');
-  return url ? <img src={url} alt="" style={{ width: size, height: size }} className="rounded-full object-cover ring-2 ring-white dark:ring-white/10" />
-    : <span style={{ width: size, height: size, fontSize: size * 0.38 }} className="grid shrink-0 place-items-center rounded-full bg-gradient-to-br from-brand to-brand/60 font-semibold text-white">{initials || '?'}</span>;
+  return url ? <img src={url} alt="" style={{ width: size, height: size, minWidth: size, minHeight: size }} className="aspect-square shrink-0 rounded-full object-cover ring-2 ring-white dark:ring-white/10" />
+    : <span style={{ width: size, height: size, minWidth: size, fontSize: size * 0.38 }} className="grid shrink-0 place-items-center rounded-full bg-gradient-to-br from-brand to-brand/60 font-semibold text-white">{initials || '?'}</span>;
 }
 
 /** Panel lateral: mi perfil, apariencia, idioma y cómo se ve mi menú. */

@@ -1319,3 +1319,37 @@ begin
   reset role;
   raise notice 'OK: anuncios y chats';
 end $$;
+
+-- 0065: importar bajas/prospectos/activas y eliminar grupos
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos');
+        a uuid; b uuid; g1 uuid; g2 uuid; res jsonb; ok boolean;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  insert into public.students (company_id, full_name, phone, evo_id) values (vin, 'Ana Pérez Gómez', '871 111 2222', 'T-900') returning id into a;
+  insert into public.students (company_id, full_name, birth_date) values (vin, 'Lucía Ruiz', '2018-03-04') returning id into b;
+  res := public.import_people(vin, 'bajas', '[{"name":"ANA PEREZ GOMEZ","phone":"8711112222","date":"2026-11-30","reason":"Horario"},{"name":"Nueva Baja","date":"2026-10-01"}]', false, true);
+  if (res->>'bajas')::int <> 1 or (res->>'nuevas')::int <> 1 then raise exception 'dry bajas %', res; end if;
+  if not (select is_active from public.students where id = a) then raise exception 'dry cambió datos'; end if;
+  perform public.import_people(vin, 'bajas', '[{"name":"ANA PEREZ GOMEZ","phone":"8711112222","date":"2026-11-30","reason":"Horario"},{"name":"Nueva Baja","date":"2026-10-01"}]', false, false);
+  if (select is_active from public.students where id = a) or (select withdrawal_reason from public.students where id = a) <> 'Horario' then raise exception 'no dio de baja'; end if;
+  if (select is_active from public.students where company_id = vin and full_name = 'Nueva Baja') then raise exception 'baja nueva quedó activa'; end if;
+  res := public.import_people(vin, 'prospectos', '[{"name":"Lucia Ruiz","birth":"2018-03-04"},{"name":"Prospecto Nuevo","phone":"8710000000"}]', false, false);
+  if (res->>'nuevas')::int <> 1 then raise exception 'prospecto duplicado %', res; end if;
+  if (select kind from public.students where id = b) <> 'alumna' then raise exception 'cambió alumna a prospecto'; end if;
+  -- grupos
+  insert into public.class_groups (company_id, activity, start_time, end_time) values (vin, 'Prueba A', '10:00', '11:00') returning id into g1;
+  insert into public.class_groups (company_id, activity, start_time, end_time) values (vin, 'Prueba B', '11:00', '12:00') returning id into g2;
+  reset role;
+  insert into public.student_enrollments (company_id, student_id, class_id, month, weekdays) values (vin, b, g1, date_trunc('month', app.today_mx())::date, '{1,3}');
+  set local role authenticated;
+  ok := false; begin perform public.delete_class_group(g1, null, 'ya no se da'); exception when others then ok := true; end;
+  if not ok then raise exception 'eliminó grupo con alumnas sin destino'; end if;
+  res := public.delete_class_group(g1, g2, 'ya no se da');
+  if (select class_id from public.student_enrollments where student_id = b and month = date_trunc('month', app.today_mx())::date) <> g2 then raise exception 'no reasignó'; end if;
+  if (select deleted_at from public.class_groups where id = g1) is null then raise exception 'no se retiró'; end if;
+  reset role;
+  raise notice 'OK: importar bajas/prospectos y eliminar grupos';
+end $$;

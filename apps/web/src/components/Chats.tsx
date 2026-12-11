@@ -64,7 +64,7 @@ export default function Chats() {
   const shown = threads.filter(t => !q || nameOf(t).toLowerCase().includes(q.toLowerCase()));
 
   return (
-    <div className="flex h-[calc(100dvh-11rem)] min-h-[420px] overflow-hidden rounded-2xl bg-white shadow-sm md:h-[calc(100vh-10rem)]">
+    <div className="flex flex-nowrap h-[calc(100dvh-11rem)] min-h-[420px] overflow-hidden rounded-2xl bg-white shadow-sm md:h-[calc(100vh-10rem)]">
       {/* Lista de chats (en celular se oculta al abrir uno) */}
       <div className={`flex w-full flex-col border-r border-slate-100 md:w-80 md:shrink-0 ${sel ? 'hidden md:flex' : 'flex'}`}>
         <div className="space-y-2 border-b border-slate-100 p-3">
@@ -76,13 +76,13 @@ export default function Chats() {
         </div>
         <div className="flex-1 overflow-y-auto">
           {shown.map(t => <button key={t.thread_id} onClick={() => setSel(t.thread_id)}
-            className={`flex w-full items-center gap-3 border-b border-slate-50 px-3 py-2.5 text-left hover:bg-slate-50 ${sel === t.thread_id ? 'bg-brand/5' : ''}`}>
+            className={`flex w-full flex-nowrap items-center gap-3 border-b border-slate-50 px-3 py-2.5 text-left hover:bg-slate-50 ${sel === t.thread_id ? 'bg-brand/5' : ''}`}>
             {t.is_group ? <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand/10 text-sm font-semibold text-brand">{(t.title ?? 'G').slice(0, 2).toUpperCase()}</span>
               : <Avatar path={t.members?.[0]?.avatar_path} name={nameOf(t)} size={40} />}
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2"><span className={`flex-1 truncate text-sm ${t.unread ? 'font-semibold' : 'font-medium'}`}>{nameOf(t)}</span>
+              <span className="flex flex-nowrap items-center gap-2"><span className={`flex-1 truncate text-sm ${t.unread ? 'font-semibold' : 'font-medium'}`}>{nameOf(t)}</span>
                 <span className="shrink-0 text-[11px] text-slate-400">{t.last_body ? short(t.last_message_at) : ''}</span></span>
-              <span className="flex items-center gap-2"><span className="flex-1 truncate text-xs text-slate-500">{t.last_body ? `${t.is_group && t.last_sender ? `${t.last_sender.split(' ')[0]}: ` : ''}${t.last_body}` : 'Sin mensajes'}</span>
+              <span className="flex flex-nowrap items-center gap-2"><span className="flex-1 truncate text-xs text-slate-500">{t.last_body ? `${t.is_group && t.last_sender ? `${t.last_sender.split(' ')[0]}: ` : ''}${t.last_body}` : 'Sin mensajes'}</span>
                 {t.unread > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white">{t.unread}</span>}</span>
             </span>
           </button>)}
@@ -93,7 +93,7 @@ export default function Chats() {
       {/* Conversación */}
       <div className={`min-w-0 flex-1 flex-col ${sel ? 'flex' : 'hidden md:flex'}`}>
         {!cur ? <div className="grid flex-1 place-items-center text-sm text-slate-400">Elige un chat</div> : <>
-          <div className="flex items-center gap-3 border-b border-slate-100 px-3 py-2">
+          <div className="flex flex-nowrap items-center gap-3 border-b border-slate-100 px-3 py-2">
             <button className="rounded-lg px-2 py-1 text-lg md:hidden" onClick={() => setSel(null)} aria-label="Regresar">←</button>
             {cur.is_group ? <span className="grid h-9 w-9 place-items-center rounded-full bg-brand/10 text-xs font-semibold text-brand">{(cur.title ?? 'G').slice(0, 2).toUpperCase()}</span>
               : <Avatar path={cur.members?.[0]?.avatar_path} name={nameOf(cur)} size={36} />}
@@ -106,7 +106,7 @@ export default function Chats() {
               const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
               return <div key={m.id}>
                 {newDay && <p className="py-2 text-center text-[11px] text-slate-400">{new Date(m.created_at).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</p>}
-                <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                <div className={`flex flex-nowrap ${mine ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[80%] rounded-2xl px-3 py-1.5 text-sm shadow-sm ${mine ? 'rounded-br-sm bg-brand text-white' : 'rounded-bl-sm bg-white'}`}>
                     {cur.is_group && !mine && (prev?.sender_id !== m.sender_id || newDay) && <p className="text-[11px] font-semibold text-brand">{m.sender_name}</p>}
                     <p className="whitespace-pre-wrap break-words">{m.body}</p>
@@ -115,7 +115,7 @@ export default function Chats() {
             {!msgs.length && <p className="py-8 text-center text-sm text-slate-400">Escribe el primer mensaje.</p>}
             <div ref={endRef} />
           </div>
-          <form className="flex items-end gap-2 border-t border-slate-100 p-2" onSubmit={e => { e.preventDefault(); send(); }}>
+          <form className="flex flex-nowrap items-end gap-2 border-t border-slate-100 p-2" onSubmit={e => { e.preventDefault(); send(); }}>
             <textarea rows={1} className={`${field} max-h-32 resize-none`} placeholder="Escribe un mensaje" value={text} onChange={e => setText(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 768px)').matches) { e.preventDefault(); send(); } }} />
             <button className="rounded-xl bg-brand px-4 py-2 text-sm text-white disabled:opacity-50" disabled={!text.trim()}>Enviar</button>

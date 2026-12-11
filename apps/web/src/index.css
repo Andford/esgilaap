@@ -96,6 +96,10 @@ tbody tr { transition: background-color .12s; }
    Celular
    ===================================================================== */
 .no-scrollbar { scrollbar-width: none; }
+/* Nada puede ser más ancho que la pantalla: si algo se sale, el celular encoge toda la página. */
+html, body, #root { max-width: 100%; overflow-x: hidden; }
+img, video, canvas, svg { max-width: 100%; }
+img.rounded-full { aspect-ratio: 1 / 1; object-fit: cover; flex-shrink: 0; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 @media (max-width: 640px) {
   /* Ventanas a pantalla completa */
@@ -113,4 +117,8 @@ tbody tr { transition: background-color .12s; }
   .rounded-2xl.p-4, .rounded-xl.p-4 { padding: 0.85rem; }
   /* Botones e iconos táctiles */
   button, a, label { -webkit-tap-highlight-color: transparent; }
+  /* Filas que no se acomodan solas: que bajen de línea en vez de salirse */
+  main .flex:not(.flex-nowrap):not(.flex-col) { flex-wrap: wrap; }
+  main .flex.items-center.gap-2 > *, main .flex.items-center.gap-3 > * { min-width: 0; }
+  main pre, main code { white-space: pre-wrap; word-break: break-word; }
 }

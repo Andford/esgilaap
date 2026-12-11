@@ -9,7 +9,7 @@ import { effectiveFor, toConfig, type Schedule } from './Companies';
 import { periodsBetween, periodNumber } from '@domain/pay-calendar';
 import { computePeriodLine, recomputeLine, type PeriodLine } from '@domain/period-payroll';
 import { usePersisted } from '../lib/usePersisted';
-import { Modal, HALF_HOURS } from './ui';
+import { Modal, HALF_HOURS, ModuleTabs } from './ui';
 import { Weekly } from './PayrollWeekly';
 import type { Concept } from '@domain/concepts';
 import type { Deduction } from '@domain/deductions';
@@ -34,23 +34,27 @@ const FREQ_LABEL: Record<Freq, string> = { quincenal: 'Quincenal', semanal: 'Sem
 
 export default function Payroll() {
   const { can, companyId } = useAuth();
+  const [tab, setTab] = usePersisted<string>('nomina.tab', can('payroll') ? 'quincenal' : 'mia');
+  const tabs: [string, string][] = [...(can('payroll') ? [['quincenal', 'Nómina quincenal'], ['semanal', 'Nómina semanal']] as [string, string][] : []), ['mia', 'Mi nómina']];
+  const cur = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   return (
-    <div className="space-y-6">
-      {can('payroll') && (companyId === 'all'
+    <div className="space-y-4">
+      <ModuleTabs id="nomina" tabs={tabs} value={cur} onChange={setTab} />
+      {cur !== 'mia' && (companyId === 'all'
         ? <p className="rounded-xl border border-dashed bg-white p-4 text-sm text-slate-500">Elige una sucursal en el selector de arriba: cada sucursal calcula y autoriza su nómina por separado.</p>
-        : <PayrollAdmin companyId={companyId} />)}
-      <MyPayroll />
+        : <PayrollAdmin key={`${companyId}${cur}`} companyId={companyId} freq={cur as Freq} onFreq={f => setTab(f)} />)}
+      {cur === 'mia' && <MyPayroll />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-function PayrollAdmin({ companyId }: { companyId: string }) {
+function PayrollAdmin({ companyId, freq, onFreq }: { companyId: string; freq: Freq; onFreq: (f: Freq) => void }) {
   const { can, user } = useAuth();
   const [emps, setEmps] = useState<EmpLite[]>([]);
   const [scheds, setScheds] = useState<Schedule[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
-  const [sel, setSel] = usePersisted<string>(`nomina:periodo:${companyId}`, '');
+  const [sel, setSel] = usePersisted<string>(`nomina:periodo:${companyId}:${freq}`, ''); const [more, setMore] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const loadBase = useCallback(async () => {
@@ -66,7 +70,6 @@ function PayrollAdmin({ companyId }: { companyId: string }) {
   useEffect(() => { loadBase(); }, [loadBase]);
 
   // Periodos recientes según el calendario de cada persona (semanal, quincenal…).
-  const [freq, setFreq] = usePersisted<Freq>(`nomina:frecuencia:${companyId}`, 'quincenal');
   const [toWeekly, setToWeekly] = useState(false);
   // Periodos según el calendario de cada persona; las semanales muestran las últimas 12 semanas.
   const allPeriods = useMemo(() => {
@@ -86,31 +89,36 @@ function PayrollAdmin({ companyId }: { companyId: string }) {
     return [...map.values()].sort((a, b) => b.nominal.localeCompare(a.nominal));
   }, [emps, scheds]);
   const periods = allPeriods.filter(p => p.freq === freq);
-  const counts = (['quincenal', 'semanal', 'mensual'] as Freq[]).map(f => [f, new Set(allPeriods.filter(p => p.freq === f).flatMap(p => p.emps.map(e => e.emp.id))).size] as const);
 
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+  const currentP = periods.find(p => p.start <= today && p.end >= today) ?? periods.find(p => p.end < today);
+  useEffect(() => { if (!sel && currentP) setSel(`${currentP.start}|${currentP.end}`); }, [sel, currentP?.start]); // eslint-disable-line react-hooks/exhaustive-deps
   const selected = periods.find(p => `${p.start}|${p.end}` === sel) ?? null;
   const run = selected ? runs.find(r => r.period_start === selected.start && r.period_end === selected.end) ?? null : null;
+  const people = new Set(periods.flatMap(p => p.emps.map(e => e.emp.id))).size;
+  const dm = (iso: string) => `${+iso.slice(8)} ${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][+iso.slice(5, 7) - 1]}`;
+  const tone: Record<string, string> = { borrador: 'bg-slate-100 text-slate-600', en_revision: 'bg-sky-100 text-sky-800', autorizada: 'bg-green-100 text-green-800' };
+  const shown = more ? periods : periods.slice(0, 6);
 
   return (
     <section className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {counts.filter(([f, n]) => n > 0 || f !== 'mensual').map(([f, n]) => (
-          <button key={f} onClick={() => setFreq(f)} className={`rounded-lg px-3 py-1.5 text-sm ${freq === f ? 'bg-brand text-white' : 'bg-white shadow-sm'}`}>{FREQ_LABEL[f]} <span className="opacity-70">({n})</span></button>))}
-        {can('pay_schedules', 'configure') && <button className="ml-auto rounded-lg border px-3 py-1.5 text-sm" onClick={() => setToWeekly(true)}>Pasar personas a nómina semanal</button>}
+      <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500">
+        <span>{people} persona{people === 1 ? '' : 's'} con nómina {FREQ_LABEL[freq].toLowerCase()}</span>
+        {can('pay_schedules', 'configure') && <button className="ml-auto rounded-lg border px-3 py-1.5 text-sm text-slate-700" onClick={() => setToWeekly(true)}>Pasar personas a nómina semanal</button>}
       </div>
-      {toWeekly && <Weekly companyId={companyId} emps={emps} scheds={scheds} onClose={() => setToWeekly(false)} onDone={() => { setToWeekly(false); setFreq('semanal'); loadBase(); }} />}
-      <div className="flex flex-wrap items-end gap-3 rounded-xl bg-white p-4 shadow-sm">
-        <label className="text-xs">Periodo
-          <select className="block rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={sel} onChange={e => setSel(e.target.value)}>
-            <option value="">Elige un periodo…</option>
-            {periods.map(p => {
-              const r = runs.find(x => x.period_start === p.start && x.period_end === p.end);
-              return <option key={`${p.start}|${p.end}`} value={`${p.start}|${p.end}`}>
-                {p.label} · pago {fdate(p.nominal)} · trabajo {p.start.slice(8)}/{p.start.slice(5, 7)}–{p.end.slice(8)}/{p.end.slice(5, 7)} · {p.emps.length} persona(s){r ? ` · ${STATUS[r.status]}` : ''}</option>;
-            })}
-          </select></label>
-        {periods.length === 0 && <span className="text-sm text-slate-500">{freq === 'semanal' ? 'Nadie tiene nómina semanal. Usa "Pasar personas a nómina semanal".' : 'No hay periodos: revisa que la sucursal tenga calendario de pago.'}</span>}
+      {toWeekly && <Weekly companyId={companyId} emps={emps} scheds={scheds} onClose={() => setToWeekly(false)} onDone={() => { setToWeekly(false); onFreq('semanal'); loadBase(); }} />}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {shown.map(p => { const k = `${p.start}|${p.end}`; const r = runs.find(x => x.period_start === p.start && x.period_end === p.end); const now = p.start <= today && p.end >= today;
+          return <button key={k} onClick={() => setSel(k)} className={`rounded-xl border p-2.5 text-left text-xs transition ${sel === k ? 'border-brand bg-brand/5 ring-2 ring-brand/30' : 'border-slate-200 bg-white hover:border-brand/40'}`}>
+            <p className="text-sm font-semibold">{p.label}{now && <span className="ml-1 rounded bg-brand px-1.5 text-[10px] font-normal text-white">actual</span>}</p>
+            <p className="text-slate-600">{dm(p.start)} – {dm(p.end)}</p>
+            <p className="text-slate-400">pago {fdate(p.nominal)}</p>
+            <p className="mt-1 flex items-center justify-between gap-1"><span className="text-slate-500">{p.emps.length} pers.</span>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] ${r ? tone[r.status] ?? '' : 'bg-amber-50 text-amber-700'}`}>{r ? STATUS[r.status] : 'Sin calcular'}</span></p>
+          </button>; })}
       </div>
+      {periods.length > 6 && <button className="text-sm text-brand underline" onClick={() => setMore(!more)}>{more ? 'Ver menos' : `Ver periodos anteriores (${periods.length - 6})`}</button>}
+      {periods.length === 0 && <p className="rounded-xl border border-dashed bg-white p-4 text-sm text-slate-500">{freq === 'semanal' ? 'Nadie tiene nómina semanal. Usa "Pasar personas a nómina semanal".' : 'No hay periodos: revisa que la sucursal tenga calendario de pago.'}</p>}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
       {selected && <RunPanel key={sel} companyId={companyId} period={selected} run={run} onChanged={loadBase}
         canEdit={can('payroll', 'edit')} canAuth={can('payroll', 'authorize')} isDirector={user?.role === 'director'} />}

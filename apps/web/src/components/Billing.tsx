@@ -4,7 +4,7 @@ import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
 import { formatMXN } from '../lib/money';
 import { useGroupLoads, loadLabel } from '../lib/groupLoad';
-import { ModuleTabs } from './ui';
+import { ModuleTabs, Modal } from './ui';
 
 const field = 'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand';
 const btn = 'rounded-lg bg-brand px-3 py-2 text-sm text-white disabled:opacity-50';
@@ -29,9 +29,9 @@ export default function Billing() {
   const { companies, can } = useAuth();
   const canCfg = can('billing', 'configure');
   const [co, setCo] = useCompany();
-  const tabs: [string, string][] = [['tabla', 'Tabla de precios'], ['planes', 'Planes por disciplina'], ['grupos', 'Grupos y cupo'], ['productos', 'Productos']];
+  const tabs: [string, string][] = [['tabla', 'Tabla de precios'], ['planes', 'Planes por disciplina']];
   const settings: [string, string][] = [['reglas', 'Reglas de cobro, anualidad y formas de pago']];
-  const [tab, setTab] = usePersisted('cobranza.tab', 'planes');
+  const [tab0, setTab] = usePersisted('cobranza.tab', 'planes'); const tab = ['tabla', 'planes', 'reglas'].includes(tab0) ? tab0 : 'planes';
   return (
     <div className="space-y-4">
       <ModuleTabs id="cobranza" tabs={tabs} settings={settings} value={tab} onChange={setTab}
@@ -39,8 +39,6 @@ export default function Billing() {
           {companies.map(c => <option key={c.id} value={c.id}>{c.trade_name}</option>)}</select>} />
       {co && tab === 'tabla' && <PriceTable co={co} canCfg={canCfg} />}
       {co && tab === 'planes' && <Plans co={co} canCfg={canCfg} />}
-      {co && tab === 'grupos' && <Groups co={co} canCfg={canCfg} />}
-      {co && tab === 'productos' && <Products co={co} canCfg={canCfg} />}
       {co && tab === 'reglas' && <Rules co={co} canCfg={canCfg} />}
     </div>
   );
@@ -260,11 +258,14 @@ function PriceTable({ co, canCfg }: { co: string; canCfg: boolean }) {
   );
 }
 
-// ---------------------------------------------------------------- Grupos
-interface G { id: string; activity: string; start_time: string; end_time: string; capacity: number | null; discipline: string | null; is_active: boolean }
-function Groups({ co, canCfg }: { co: string; canCfg: boolean }) {
+// ---------------------------------------------------------------- Grupos (carpetas por disciplina)
+interface G { id: string; activity: string; start_time: string; end_time: string; capacity: number | null; discipline: string | null; is_active: boolean;
+  duration_override_min: number | null; detected_min: number; duration_min: number; deleted_at: string | null }
+const durLabel = (m: number) => m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+export function Groups({ co, canCfg }: { co: string; canCfg: boolean }) {
   const [groups, setGroups] = useState<G[]>([]);
-  const [discs, setDiscs] = useState<string[]>([]);
+  const [discs, setDiscs] = useState<string[]>([]); const [q, setQ] = useState(''); const [del, setDel] = useState<G | null>(null);
+  const [openF, setOpenF] = usePersisted<string[]>(`grupos.abiertos.${co}`, []); const [showOff, setShowOff] = useState(false);
   useEffect(() => {
     Promise.all([supabase.from('plans').select('discipline').eq('company_id', co).eq('is_active', true),
       supabase.from('discipline_rules').select('discipline,is_combo').eq('company_id', co).eq('is_combo', true)]).then(([p, r]) => {
@@ -275,7 +276,8 @@ function Groups({ co, canCfg }: { co: string; canCfg: boolean }) {
   const discOptions = (cur: string | null) => [...new Set([...discs, ...(cur ? [cur] : [])])];
   const [msg, setMsg] = useState<string | null>(null); const [form, setForm] = useState({ activity: '', start: '16:00', end: '17:00', capacity: '', discipline: '' });
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from('class_groups').select('id,activity,start_time,end_time,capacity,discipline,is_active').eq('company_id', co).order('activity').order('start_time');
+    const { data, error } = await supabase.from('class_groups_v').select('id,activity,start_time,end_time,capacity,discipline,is_active,duration_override_min,detected_min,duration_min,deleted_at')
+      .eq('company_id', co).is('deleted_at', null).order('activity').order('start_time');
     if (error) return setMsg(error.message);
     setGroups((data as G[]) ?? []);
   }, [co]);
@@ -289,25 +291,44 @@ function Groups({ co, canCfg }: { co: string; canCfg: boolean }) {
     if (error) return setMsg(error.message.includes('unique') ? 'Ya existe un grupo con ese nombre y hora.' : error.message);
     setForm({ ...form, activity: '' }); load();
   }
+  const list = groups.filter(g => (showOff || g.is_active) && (!q || `${g.activity} ${g.discipline ?? ''} ${g.start_time}`.toLowerCase().includes(q.toLowerCase())));
+  const folders = [...new Set(list.map(g => g.discipline ?? ''))].sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || a.localeCompare(b));
+  const toggle = (f: string) => setOpenF(openF.includes(f) ? openF.filter(x => x !== f) : [...openF, f]);
+  const students = (g: G) => Math.max(0, ...(loads[g.id] ?? [0]));
   return (
     <div className="space-y-3">
-      <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Grupo</th><th className="px-3 py-2">Disciplina</th>
-            <th className="px-3 py-2">Horario</th><th className="px-3 py-2">Ocupados por día este mes</th><th className="px-3 py-2">Cupo por día</th><th className="px-3 py-2">Activo</th></tr></thead>
-          <tbody>{groups.map(g => { const l = loads[g.id]; const full = g.capacity !== null && (l ?? []).some(n => n >= g.capacity!); return (
-            <tr key={g.id} className="border-t">
-              <td className="px-3 py-2 font-medium">{g.activity}</td>
-              <td className="px-3 py-2">{canCfg ? <select className="rounded border px-2 py-1" value={g.discipline ?? ''} onChange={e => patch(g, { discipline: e.target.value || null })}>
-                <option value="">— sin disciplina —</option>{discOptions(g.discipline).map(d => <option key={d} value={d}>{d}</option>)}</select> : g.discipline ?? '—'}</td>
-              <td className="px-3 py-2">{g.start_time}–{g.end_time}</td>
-              <td className={`px-3 py-2 text-xs ${full ? 'text-red-700' : ''}`}>{loadLabel(l, g.capacity)}{full ? ' · algún día lleno' : ''}</td>
-              <td className="px-3 py-2">{canCfg ? <input type="number" min={1} className="w-20 rounded border px-2 py-1" defaultValue={g.capacity ?? ''} placeholder="sin límite"
-                onBlur={e => (e.target.value ? +e.target.value : null) !== g.capacity && patch(g, { capacity: e.target.value ? +e.target.value : null })} /> : g.capacity ?? 'sin límite'}</td>
-              <td className="px-3 py-2"><input type="checkbox" disabled={!canCfg} checked={g.is_active} onChange={e => patch(g, { is_active: e.target.checked })} /></td>
-            </tr>); })}</tbody>
-        </table>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className={`${field} w-56`} placeholder="Buscar grupo" value={q} onChange={e => setQ(e.target.value)} />
+        <label className="flex items-center gap-1 text-sm text-slate-600"><input type="checkbox" checked={showOff} onChange={e => setShowOff(e.target.checked)} /> Ver inactivos</label>
+        <button className="ml-auto text-sm text-brand underline" onClick={() => setOpenF(openF.length ? [] : folders)}>{openF.length ? 'Cerrar todas' : 'Abrir todas'}</button>
       </div>
+      {folders.map(f => { const gs = list.filter(g => (g.discipline ?? '') === f); const isOpen = !!q || openF.includes(f); return (
+        <div key={f || '-'} className="overflow-hidden rounded-xl bg-white shadow-sm">
+          <button className="flex w-full flex-nowrap items-center gap-3 px-4 py-3 text-left" onClick={() => toggle(f)}>
+            <span className="text-xl">{isOpen ? '📂' : '📁'}</span>
+            <span className="min-w-0 flex-1"><span className="block font-semibold">{f || 'Sin disciplina'}</span>
+              <span className="block text-xs text-slate-500">{gs.length} grupo{gs.length === 1 ? '' : 's'} · {gs.reduce((a, g) => a + students(g), 0)} alumnas (en su día más lleno)</span></span>
+            <span className="text-slate-400">{isOpen ? '▾' : '▸'}</span></button>
+          {isOpen && <div className="overflow-x-auto border-t"><table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2">Grupo</th><th className="px-3 py-2">Horario</th><th className="px-3 py-2">Ocupados por día</th>
+              <th className="px-3 py-2">Cupo</th><th className="px-3 py-2">Duración</th>{canCfg && <th className="px-3 py-2">Disciplina</th>}<th className="px-3 py-2">Activo</th>{canCfg && <th></th>}</tr></thead>
+            <tbody>{gs.map(g => { const l = loads[g.id]; const full = g.capacity !== null && (l ?? []).some(n => n >= g.capacity!); return (
+              <tr key={g.id} className={`border-t ${g.is_active ? '' : 'opacity-50'}`}>
+                <td className="px-3 py-2 font-medium">{g.activity}</td>
+                <td className="whitespace-nowrap px-3 py-2">{g.start_time}–{g.end_time}</td>
+                <td className={`px-3 py-2 text-xs ${full ? 'text-red-700' : ''}`}>{loadLabel(l, g.capacity)}{full ? ' · lleno' : ''}</td>
+                <td className="px-3 py-2">{canCfg ? <input type="number" min={1} className="w-20 rounded border px-2 py-1" defaultValue={g.capacity ?? ''} placeholder="libre"
+                  onBlur={e => (e.target.value ? +e.target.value : null) !== g.capacity && patch(g, { capacity: e.target.value ? +e.target.value : null })} /> : g.capacity ?? 'libre'}</td>
+                <td className="px-3 py-2">{canCfg ? <select className="rounded border px-1 py-1" value={g.duration_override_min ?? ''} onChange={e => patch(g, { duration_override_min: e.target.value ? +e.target.value : null })}>
+                  <option value="">{durLabel(g.detected_min)}</option>{[45, 60, 90, 120, 150, 180].filter(m => m !== g.detected_min).map(m => <option key={m} value={m}>{durLabel(m)} (excepción)</option>)}</select>
+                  : <>{durLabel(g.duration_min)}{g.duration_override_min ? ' (excepción)' : ''}</>}</td>
+                {canCfg && <td className="px-3 py-2"><select className="rounded border px-1 py-1" value={g.discipline ?? ''} onChange={e => patch(g, { discipline: e.target.value || null })}>
+                  <option value="">— sin —</option>{discOptions(g.discipline).map(d => <option key={d} value={d}>{d}</option>)}</select></td>}
+                <td className="px-3 py-2"><input type="checkbox" disabled={!canCfg} checked={g.is_active} onChange={e => patch(g, { is_active: e.target.checked })} /></td>
+                {canCfg && <td className="px-3 py-2 text-right"><button className="text-xs text-red-600 underline" onClick={() => setDel(g)}>Eliminar</button></td>}
+              </tr>); })}</tbody></table></div>}
+        </div>); })}
+      {!folders.length && <p className="rounded-xl border border-dashed bg-white p-6 text-center text-sm text-slate-400">{groups.length ? 'Sin resultados.' : 'No hay grupos. Se crean solos al importar de EVO o agrégalos abajo.'}</p>}
       {canCfg && <form onSubmit={add} className="flex flex-wrap items-end gap-2 rounded-xl bg-white p-4 shadow-sm">
         <label className="text-xs">Nuevo grupo<input required className={`${field} block w-44`} placeholder="Baby Gym 3" value={form.activity} onChange={e => setForm({ ...form, activity: e.target.value })} /></label>
         <label className="text-xs">Disciplina<select className={`${field} block`} value={form.discipline} onChange={e => setForm({ ...form, discipline: e.target.value })}>
@@ -318,14 +339,40 @@ function Groups({ co, canCfg }: { co: string; canCfg: boolean }) {
         <button className={btn}>Agregar grupo</button>
       </form>}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
-      <p className="text-xs text-slate-500">Las disciplinas salen de Planes por disciplina; si falta una, créala ahí primero. Los grupos que vienen de EVO aparecen aquí solos. El cupo es por día: cuenta a las alumnas de ese grupo en cada día (con plan asignado y las que vienen de EVO). Si un día está lleno, no deja asignar a nadie más ese día.</p>
+      <p className="text-xs text-slate-500">Cada carpeta es una disciplina (salen de Cobranza → Planes por disciplina). La duración se toma del horario; si una clase dura distinto, ponle una excepción. El cupo es por día. Eliminar un grupo pasa a sus alumnas al grupo que elijas y el grupo queda en el historial.</p>
+      {del && <DeleteGroup g={del} others={groups.filter(x => x.id !== del.id && x.is_active)} onClose={() => setDel(null)} onDone={() => { setDel(null); load(); }} />}
     </div>
+  );
+}
+
+function DeleteGroup({ g, others, onClose, onDone }: { g: G; others: G[]; onClose: () => void; onDone: () => void }) {
+  const same = others.filter(o => o.discipline === g.discipline); const rest = others.filter(o => o.discipline !== g.discipline);
+  const [target, setTarget] = useState(''); const [reason, setReason] = useState(''); const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true); setMsg(null);
+    const { data, error } = await supabase.rpc('delete_class_group', { p_class: g.id, p_target: target || null, p_reason: reason });
+    setBusy(false); if (error) return setMsg(error.message);
+    const r = data as { alumnas: number }; if (r.alumnas) alert(`Listo: ${r.alumnas} alumna(s) pasaron al nuevo grupo.`); onDone();
+  }
+  return (
+    <Modal title={`Eliminar grupo ${g.activity} ${g.start_time}`} onClose={onClose}>
+      <label className="block text-sm">Pasar a sus alumnas al grupo
+        <select className={`${field} block w-full`} value={target} onChange={e => setTarget(e.target.value)}>
+          <option value="">— no tiene alumnas / no pasar —</option>
+          {same.length > 0 && <optgroup label={g.discipline ?? 'Misma disciplina'}>{same.map(o => <option key={o.id} value={o.id}>{o.activity} · {o.start_time}–{o.end_time}</option>)}</optgroup>}
+          {rest.length > 0 && <optgroup label="Otras disciplinas">{rest.map(o => <option key={o.id} value={o.id}>{o.activity} · {o.start_time}–{o.end_time}{o.discipline ? ` (${o.discipline})` : ''}</option>)}</optgroup>}
+        </select></label>
+      <label className="block text-sm">Motivo<input className={`${field} block w-full`} placeholder="Ej. se juntó con el de las 5" value={reason} onChange={e => setReason(e.target.value)} /></label>
+      <p className="text-xs text-slate-500">Se mueven sus inscripciones de este mes en adelante y los planes vigentes. La asistencia pasada se queda como estaba. Si el grupo tiene alumnas y no eliges destino, no se elimina.</p>
+      {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
+      <button className="rounded-lg bg-red-600 px-4 py-2 text-sm text-white disabled:opacity-50" disabled={busy || reason.trim().length < 2} onClick={go}>Eliminar grupo</button>
+    </Modal>
   );
 }
 
 // ---------------------------------------------------------------- Productos
 interface Prod { id: string; category: string; name: string; price_cents: number; cost_cents: number | null; is_active: boolean; deleted_at: string | null }
-function Products({ co, canCfg }: { co: string; canCfg: boolean }) {
+export function Products({ co, canCfg }: { co: string; canCfg: boolean }) {
   const [rows, setRows] = useState<Prod[]>([]); const [msg, setMsg] = useState<string | null>(null); const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ category: 'indumentaria', name: '', price: '', cost: '' });
   const [hist, setHist] = useState<{ p: Prod; rows: { at: string; who: string | null; action: string; old_row: Record<string, unknown> | null; new_row: Record<string, unknown> | null }[] } | null>(null);
@@ -479,6 +526,17 @@ function Rules({ co, canCfg }: { co: string; canCfg: boolean }) {
           <button disabled={!m.name.trim()} className={btn} onClick={addMethod}>Agregar</button></div>}
       </section>
       {msg && <p className={`rounded p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>{msg.t}</p>}
+    </div>
+  );
+}
+
+/** Catálogo de productos (precio y costo) con su selector de sucursal: vive en "Productos e inventario". */
+export function ProductCatalog() {
+  const { companies, can } = useAuth(); const [co, setCo] = useCompany();
+  return (
+    <div className="space-y-3">
+      <select className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm" value={co} onChange={e => setCo(e.target.value)}>{companies.map(c => <option key={c.id} value={c.id}>{c.trade_name}</option>)}</select>
+      {co && <Products key={co} co={co} canCfg={can('billing', 'configure')} />}
     </div>
   );
 }

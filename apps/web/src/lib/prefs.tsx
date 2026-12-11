@@ -14,6 +14,7 @@ export interface UiPrefs {
   menuOrder: string[];
   menuHidden: string[];
   tabs: Record<string, string[]>;       // orden de pestañas por módulo
+  seen: Record<string, string>;         // última vez que vio cada módulo (para los contadores rojos)
 }
 export const ACCENTS: Record<string, { label: string; rgb: string }> = {
   esgila: { label: 'Morado ESGILA', rgb: '147 51 234' },
@@ -23,7 +24,7 @@ export const ACCENTS: Record<string, { label: string; rgb: string }> = {
   naranja: { label: 'Naranja', rgb: '234 88 12' },
   grafito: { label: 'Grafito', rgb: '71 85 105' },
 };
-const DEFAULTS: UiPrefs = { theme: 'claro', fontSize: 'normal', accent: 'esgila', language: 'es', compactMenu: false, menuMode: 'grupos', menuOrder: [], menuHidden: [], tabs: {} };
+const DEFAULTS: UiPrefs = { theme: 'claro', fontSize: 'normal', accent: 'esgila', language: 'es', compactMenu: false, menuMode: 'grupos', menuOrder: [], menuHidden: [], tabs: {}, seen: {} };
 const KEY = 'esgila:ui';
 
 interface Ctx { prefs: UiPrefs; set: (p: Partial<UiPrefs>) => void; reset: () => void }

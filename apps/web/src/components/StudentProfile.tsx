@@ -37,8 +37,8 @@ export function Photo({ path, size = 64 }: { path?: string | null; size?: number
     if (!path) return setUrl(null);
     supabase.storage.from('fotos-alumnas').createSignedUrl(path, 3600).then(r => setUrl(r.data?.signedUrl ?? null));
   }, [path]);
-  return url ? <img src={url} alt="" style={{ width: size, height: size }} className="rounded-full object-cover" />
-    : <div style={{ width: size, height: size }} className="flex items-center justify-center rounded-full bg-slate-200 text-slate-400">🤸</div>;
+  return url ? <img src={url} alt="" style={{ width: size, height: size, minWidth: size, minHeight: size }} className="aspect-square shrink-0 rounded-full object-cover" />
+    : <div style={{ width: size, height: size, minWidth: size }} className="flex shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-400">🤸</div>;
 }
 
 /** Encabezado de la ficha: foto, datos completos (editables) y, si es prospecto, sus clases muestra. */
