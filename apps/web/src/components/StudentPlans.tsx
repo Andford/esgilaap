@@ -111,34 +111,74 @@ export default function StudentPlans({ s, onChanged }: { s: Stu; onChanged?: () 
 }
 
 // ---------------------------------------------------------------- Familia
+interface Found { id: string; full_name: string; company_id: string; family_id: string | null; is_active: boolean; kind: string }
 function FamilyBox({ stu, family, siblings, canEdit, onChanged }: { stu: Stu; family: { id: string; name: string } | null; siblings: Stu[]; canEdit: boolean; onChanged: () => void }) {
   const { companies } = useAuth();
   const [open, setOpen] = useState(false); const [q, setQ] = useState(''); const [found, setFound] = useState<{ id: string; name: string }[]>([]);
+  const [adding, setAdding] = useState(false); const [mq, setMq] = useState(''); const [people, setPeople] = useState<Found[]>([]); const [sugg, setSugg] = useState<Found[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     if (!open || q.trim().length < 2) return setFound([]);
     supabase.from('families').select('id,name').ilike('name', `%${q.trim()}%`).limit(8).then(r => setFound(r.data ?? []));
   }, [q, open]);
-  async function link(id: string | null) {
-    const { error } = await supabase.from('students').update({ family_id: id }).eq('id', stu.id);
-    if (error) return setMsg(error.message); setOpen(false); onChanged();
+  // Buscar a quién agregar (las dos sucursales, activas y bajas)
+  useEffect(() => {
+    if (!adding || mq.trim().length < 2) return setPeople([]);
+    const t = window.setTimeout(() => supabase.rpc('search_students', { p_q: mq.trim(), p_limit: 10 }).then(r => setPeople(((r.data ?? []) as Found[]).filter(x => x.id !== stu.id && !siblings.some(y => y.id === x.id)))), 250);
+    return () => clearTimeout(t);
+  }, [mq, adding, stu.id, siblings]);
+  // Sugerencias: mismo teléfono del tutor o mismos apellidos
+  useEffect(() => {
+    if (!adding) return;
+    (async () => {
+      const me = await supabase.from('students').select('full_name,guardian_phone').eq('id', stu.id).single();
+      const out = new Map<string, Found>();
+      const words = (me.data?.full_name ?? stu.full_name).trim().split(/\s+/);
+      if (words.length >= 3) { const r = await supabase.rpc('search_students', { p_q: words.slice(-2).join(' '), p_limit: 10 }); for (const x of (r.data ?? []) as Found[]) out.set(x.id, x); }
+      const ph = (me.data?.guardian_phone ?? '').replace(/\D/g, '');
+      if (ph.length >= 7) { const r = await supabase.rpc('search_students', { p_q: ph, p_limit: 10 }); for (const x of (r.data ?? []) as Found[]) out.set(x.id, x); }
+      setSugg([...out.values()].filter(x => x.id !== stu.id && !siblings.some(y => y.id === x.id) && (!family || x.family_id !== family.id)));
+    })();
+  }, [adding, stu.id, stu.full_name, siblings, family]);
+  async function link(id: string | null, who = stu.id) {
+    const { error } = await supabase.from('students').update({ family_id: id }).eq('id', who);
+    if (error) { setMsg(error.message); return false; } return true;
   }
   async function create() {
     const { data, error } = await supabase.from('families').insert({ name: q.trim() }).select('id').single();
-    if (error) return setMsg(error.message); link(data.id);
+    if (error) return setMsg(error.message);
+    if (await link(data.id)) { setOpen(false); setAdding(true); onChanged(); }   // al crearla, de una vez a agregar a los demás
+  }
+  async function addMember(x: Found) {
+    if (!family) return;
+    if (x.family_id && x.family_id !== family.id && !confirm(`${x.full_name} ya está en otra familia. ¿Pasarla a ${family.name}?`)) return;
+    if (await link(family.id, x.id)) { setMq(''); setSugg(s => s.filter(y => y.id !== x.id)); onChanged(); }
   }
   const co = (id: string) => companies.find(c => c.id === id)?.trade_name;
+  const row = (x: Found) => <button key={x.id} className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-50" onClick={() => addMember(x)}>
+    <span className="text-brand">+</span><span className="flex-1">{x.full_name}</span>
+    <span className="text-[11px] text-slate-400">{[co(x.company_id), x.kind === 'prospecto' ? 'prospecto' : !x.is_active ? 'baja' : '', x.family_id ? 'ya tiene familia' : ''].filter(Boolean).join(' · ')}</span></button>;
   return (
     <div className="text-sm">
       {family ? <p><span className="text-slate-500">Familia:</span> <b>{family.name}</b>
         {siblings.length > 0 && <span className="text-slate-600"> · hermanas: {siblings.map((x, i) => <span key={x.id}>{i > 0 && ', '}<PersonLink kind="student" id={x.id}>{x.full_name}</PersonLink>{x.company_id !== stu.company_id ? ` (${co(x.company_id)})` : ''}</span>)}</span>}
-        {canEdit && <><button className="ml-2 text-xs text-brand" onClick={() => setOpen(!open)}>Cambiar</button><button className="ml-2 text-xs text-red-600" onClick={() => link(null)}>Quitar de la familia</button></>}</p>
+        {canEdit && <><button className="ml-2 text-xs text-brand" onClick={() => setAdding(!adding)}>+ Agregar miembro</button>
+          <button className="ml-2 text-xs text-brand" onClick={() => setOpen(!open)}>Cambiar</button>
+          <button className="ml-2 text-xs text-red-600" onClick={async () => { if (await link(null)) onChanged(); }}>Quitar de la familia</button></>}</p>
         : canEdit ? <button className="text-xs text-brand" onClick={() => setOpen(!open)}>+ Ligar a una familia (para descuento de hermanos o plan familiar)</button> : null}
       {open && <div className="mt-2 space-y-1 rounded-lg border p-2">
         <input className={`${field} w-full`} autoFocus placeholder="Busca o escribe el nombre de la familia (ej. Familia Ruiz Arellano)" value={q} onChange={e => setQ(e.target.value)} />
-        {found.map(f => <button key={f.id} className="block text-left text-sm text-brand" onClick={() => link(f.id)}>Ligar a {f.name}</button>)}
-        {q.trim().length >= 2 && !found.some(f => f.name.toLowerCase() === q.trim().toLowerCase()) && <button className="text-sm text-brand" onClick={create}>+ Crear "{q.trim()}"</button>}
+        {found.map(f => <button key={f.id} className="block text-left text-sm text-brand" onClick={async () => { if (await link(f.id)) { setOpen(false); onChanged(); } }}>Ligar a {f.name}</button>)}
+        {q.trim().length >= 2 && !found.some(f => f.name.toLowerCase() === q.trim().toLowerCase()) && <button className="text-sm text-brand" onClick={create}>+ Crear "{q.trim()}" y agregar a sus hermanas</button>}
         <p className="text-xs text-slate-500">Las familias valen para las dos sucursales: el descuento de hermanos cuenta aunque una esté en CAR y otra en Viñedos.</p>
+      </div>}
+      {adding && family && <div className="mt-2 space-y-1 rounded-lg border border-purple-200 bg-purple-50/40 p-2">
+        <p className="text-xs font-semibold text-purple-800">Agregar a la familia {family.name}</p>
+        {sugg.length > 0 && <div><p className="text-[11px] text-slate-500">Sugeridas (mismos apellidos o mismo teléfono del tutor):</p>{sugg.map(row)}</div>}
+        <input className={`${field} w-full`} autoFocus placeholder="Busca por nombre, ID de EVO o teléfono (las dos sucursales)" value={mq} onChange={e => setMq(e.target.value)} />
+        {people.map(row)}
+        {mq.trim().length >= 2 && !people.length && <p className="text-xs text-slate-400">Sin resultados.</p>}
+        <button className="text-xs text-slate-500 underline" onClick={() => setAdding(false)}>Listo</button>
       </div>}
       {msg && <p className="text-xs text-red-700">{msg}</p>}
     </div>

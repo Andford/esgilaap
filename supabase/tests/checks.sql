@@ -1353,3 +1353,17 @@ begin
   reset role;
   raise notice 'OK: importar bajas/prospectos y eliminar grupos';
 end $$;
+
+-- 0066: búsqueda sin acentos, en cualquier orden, con bajas
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos'); n int;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  insert into public.students (company_id, full_name, is_active, kind, withdrawn_on, withdrawal_reason) values (vin, 'Ximena Sofía Peñaloza', false, 'alumna', '2026-10-01', 'Horario');
+  select count(*) into n from public.search_students('penaloza xime', vin);
+  if n <> 1 then raise exception 'búsqueda no encontró a la baja (%)', n; end if;
+  reset role;
+  raise notice 'OK: búsqueda de alumnas';
+end $$;

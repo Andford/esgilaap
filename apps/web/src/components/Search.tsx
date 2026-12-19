@@ -28,10 +28,9 @@ export function GlobalSearch({ entries }: { entries: NavEntry[] }) {
       setBusy(true); const out: Hit[] = []; const like = `%${t.replace(/[%_,()]/g, ' ')}%`; const num = /^\d+$/.test(t) ? +t : null;
       const jobs: PromiseLike<unknown>[] = [];
       if (seeStudents) {
-        let s = supabase.from('students').select('id,full_name,evo_id,is_active,kind,company_id').or(`full_name.ilike.${like},evo_id.eq.${t.replace(/[,()]/g, '')}`).order('is_active', { ascending: false }).order('full_name').limit(8);
-        if (companyId !== 'all') s = s.eq('company_id', companyId);
-        jobs.push(s.then(r => { for (const x of (r.data ?? []) as { id: string; full_name: string; evo_id: string | null; is_active: boolean; kind: string }[])
-          out.push({ key: `s${x.id}`, kind: 'alumna', title: x.full_name, sub: `${x.kind === 'prospecto' ? 'Prospecto' : x.is_active ? 'Alumna activa' : 'Baja'}${x.evo_id ? ` · ID ${x.evo_id}` : ''}`, act: () => openPerson('student', x.id) }); }));
+        jobs.push(supabase.rpc('search_students', { p_q: t, p_company: companyId !== 'all' ? companyId : null, p_limit: 10 }).then(r => {
+          for (const x of (r.data ?? []) as { id: string; full_name: string; evo_id: string | null; is_active: boolean; kind: string; withdrawn_on: string | null }[])
+            out.push({ key: `s${x.id}`, kind: 'alumna', title: x.full_name, sub: `${x.kind === 'prospecto' ? 'Prospecto' : x.is_active ? 'Alumna activa' : `Baja${x.withdrawn_on ? ` desde ${x.withdrawn_on}` : ''}`}${x.evo_id ? ` · ID ${x.evo_id}` : ''}`, act: () => openPerson('student', x.id) }); }));
       }
       if (seeSales) {
         let s = supabase.from('sales').select('id,folio,sold_on,total_cents,customer_name,student_id,cancelled_at,students(full_name)').order('sold_on', { ascending: false }).limit(6);

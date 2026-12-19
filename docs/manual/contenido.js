@@ -67,7 +67,7 @@ module.exports = {
 ['h2', 'pantalla-barra', 'Barra superior y buscador general'],
 ['ul', [
   '**Selector de sucursal:** Todas, Viñedos o CAR. Filtra listas, caja, reportes e Inicio. Algunos procesos (nómina, cobros) necesitan una sucursal concreta y te lo piden.',
-  '**Buscador general:** busca alumnas (por nombre o ID de EVO), ventas (por folio o por nombre del cliente), empleados y también apartados de la app. Con el teclado: **Ctrl + K** para abrirlo, flechas para moverte y Enter para abrir. Al elegir una alumna o una venta se abre la ficha de la alumna; al elegir un empleado, su expediente.',
+  '**Buscador general:** busca alumnas activas, bajas y prospectos (por nombre en cualquier orden y sin importar acentos, por ID de EVO o por teléfono), ventas (por folio o por nombre del cliente), empleados y también apartados de la app. Con el teclado: **Ctrl + K** para abrirlo, flechas para moverte y Enter para abrir. Al elegir una alumna o una venta se abre la ficha de la alumna; al elegir un empleado, su expediente.',
   '**⚙ Engrane:** la Configuración general de la app (solo si tienes permiso).',
   '**Tu foto:** perfil y apariencia ([[acceso-perfil]]).',
 ]],
@@ -227,7 +227,7 @@ module.exports = {
   '**+ Asignar plan:** disciplina, plan (por horas), grupo y días. Revisa el cupo por día del grupo; si un día está lleno no deja asignar.',
   '**Agregar como segundo plan** para doble disciplina.',
   '**Cambiar de plan:** se cobra la diferencia.',
-  '**Familia:** agrupa hermanas para que se cobren juntas y tengan su descuento. Vale para las dos sucursales.',
+  '**Familia:** agrupa hermanas para que se cobren juntas y tengan su descuento. Vale para las dos sucursales. Al crearla («+ Ligar a una familia» → escribe el nombre → «Crear y agregar a sus hermanas») se abre el panel para agregar a los demás miembros: sugiere a las que tienen los mismos apellidos o el mismo teléfono del tutor, y puedes buscar por nombre, ID de EVO o teléfono en las dos sucursales. Desde la ficha de cualquier miembro, **+ Agregar miembro** suma a otra persona a la misma familia.',
   '**+ Beca o descuento recurrente:** quien tiene beca no lleva otros descuentos; si paga ya con recargo, ese mes pierde la beca.',
   '**+ Pago por adelantado:** meses pagados antes; se aplican a los meses siguientes.',
   '**⏸ Suspender un mes (ausencia)** o **Pausar un mes:** ese mes no se cobra.',
