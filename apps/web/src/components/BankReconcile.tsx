@@ -21,7 +21,8 @@ const MAX_FEE = 0.06;          // comisión máxima que se acepta entre lo cobra
 interface Term { id: string; name: string; affiliation: string | null }
 interface Mov { id: string; moved_on: string; description: string; reference: string; amount_cents: number; kind: string; terminal_id: string | null; status: string; note: string | null; matched_name: string | null }
 interface Pay { id: string; amount_cents: number; paid_on: string; reference: string | null; kind: string; method: string; folio: number; customer: string; student_id: string | null; terminal_id: string | null }
-type Row = Parsed & { co: string; kind: string; terminal_id: string | null; hint?: string };
+type Row = Parsed & { co: string; kind: string; terminal_id: string | null; hint?: string; file: number };
+interface PFile { name: string; account: string; total: number | null; ocr: boolean; count: number; sum: number }
 interface TermAll extends Term { company_id: string }
 const normT = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -100,8 +101,8 @@ export default function BankReconcile({ co }: { co: string }) {
   const [movs, setMovs] = useState<Mov[]>([]); const [pays, setPays] = useState<Pay[]>([]); const [links, setLinks] = useState<{ movement_id: string; sale_payment_id: string }[]>([]);
   const [terms, setTerms] = useState<Term[]>([]); const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<'pendiente' | 'conciliado' | 'ignorado' | 'todos'>('pendiente'); const [pick, setPick] = useState<Mov | null>(null);
-  const [preview, setPreview] = useState<{ file: string; rows: Row[]; total: number | null; ocr: boolean } | null>(null); const [prog, setProg] = useState<string | null>(null);
-  const [account, setAccount] = useState(() => { try { return localStorage.getItem('conc.cuenta') ?? ''; } catch { return ''; } });
+  const [preview, setPreview] = useState<{ files: PFile[]; rows: Row[]; dup: number } | null>(null); const [prog, setProg] = useState<string | null>(null);
+  const [account] = useState(() => { try { return localStorage.getItem('conc.cuenta') ?? ''; } catch { return ''; } });
   const from = `${month}-01`, to = addDays(iso(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0, 12))), 0);
 
   const load = useCallback(async () => {
@@ -145,33 +146,48 @@ export default function BankReconcile({ co }: { co: string }) {
   const linked = (mid: string) => links.filter(l => l.movement_id === mid).map(l => payById.get(l.sale_payment_id)).filter(Boolean) as Pay[];
   const notInBank = pays.filter(p => !used.has(p.id) && p.paid_on >= from && diffDays(iso(new Date()), p.paid_on) > 3);
 
-  async function readFile(f: File) {
+  const accountFromName = (n: string) => n.replace(/\.[a-z]+$/i, '').replace(/^[0-9a-f]{8}-/i, '').replace(/ESTADO_DE_CUENTA-?/i, '')
+    .replace(/[-_]?(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE).*$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60);
+  async function readOne(f: File, i: number, n: number) {
+    const buf = await f.arrayBuffer(); let parsed: Parsed[] = []; let total: number | null = null; let ocr = false;
+    const tag = n > 1 ? `Archivo ${i + 1} de ${n} (${f.name}): ` : '';
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') { const r = await readPdf(buf, m => setProg(tag + m)); parsed = parseStatement(r.rows); total = r.total; ocr = r.ocr; }
+    else {
+      const wb = XLSX.read(buf, { cellDates: false }); const errs: string[] = [];
+      for (const sn of wb.SheetNames) { try { parsed.push(...parseStatement(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, raw: true, defval: null }))); } catch (e) { errs.push((e as Error).message); } }
+      if (!parsed.length && errs.length) throw new Error(`${f.name}: ${errs[0]}`);
+    }
+    if (!parsed.length) throw new Error(`${f.name}: no tiene depósitos.`);
+    return { parsed: parsed.map(tidyBankRow), total, ocr };
+  }
+  /** Varios archivos a la vez (varias cuentas, o un mes en dos partes). Lo repetido entre archivos o con lo ya importado no se duplica. */
+  async function readFiles(list: File[]) {
     setMsg(null); setBusy(true);
     try {
-      const buf = await f.arrayBuffer(); let parsed: Parsed[] = []; let total: number | null = null; let ocr = false;
-      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') { const r = await readPdf(buf, setProg); parsed = parseStatement(r.rows); total = r.total; ocr = r.ocr; }
-      else {
-        const wb = XLSX.read(buf, { cellDates: false }); const errs: string[] = [];
-        for (const n of wb.SheetNames) { try { parsed.push(...parseStatement(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, raw: true, defval: null }))); } catch (e) { errs.push((e as Error).message); } }
-        if (!parsed.length && errs.length) throw new Error(errs[0]);
-      }
-      if (!parsed.length) throw new Error('El archivo no tiene depósitos.');
-      parsed = parsed.map(tidyBankRow);
-      if (!account.trim()) setAccount(f.name.replace(/\.[a-z]+$/i, '').replace(/ESTADO_DE_CUENTA-?/i, '').replace(/[-_]?(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE).*$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60));
       const tr = await supabase.from('card_terminals').select('id,name,affiliation,company_id').eq('is_active', true);
       const allTerms = (tr.data ?? []) as TermAll[];
       const keys = companies.map(c => ({ id: c.id, k: normT(c.trade_name).replace(/^esgila\s*/, '').trim() })).filter(x => x.k);
-      const rows: Row[] = parsed.map(p => {
-        const tag = normT(p.tag); const hay = `${p.description} ${p.reference}`;
-        const term = allTerms.find(t => t.affiliation && hay.includes(t.affiliation.replace(/^0+/, '')));
-        const byTag = keys.find(x => new RegExp(`\\b${x.k}\\b`).test(tag));
-        const coOf = /no del gym|no es del|personal|ajeno/.test(tag) ? 'ignorar' : byTag?.id ?? term?.company_id ?? co;
-        const g = guessKind(p.description, allTerms);
-        const kind = /tarjeta/.test(tag) || term ? 'tarjeta' : /transfer/.test(tag) ? 'transferencia' : g.kind;
-        return { ...p, reference: p.time ? `${p.reference}${p.reference ? ' · ' : ''}${p.time}` : p.reference, co: coOf, kind, terminal_id: term?.id ?? g.terminal_id };
-      }).sort((a, b) => a.moved_on.localeCompare(b.moved_on) || a.time.localeCompare(b.time));
+      const files: PFile[] = []; let rows: Row[] = []; const seen = new Set<string>(); let dup = 0;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i]; const { parsed, total, ocr } = await readOne(f, i, list.length);
+        // mismo nombre de cuenta para las partes de una misma cuenta (ej. "PYME parte 1" y "PYME parte 2")
+        const acc = list.length === 1 && account.trim() ? account.trim() : accountFromName(f.name).replace(/\s*(parte|part|pt)\s*\d+$/i, '');
+        files.push({ name: f.name, account: acc, total, ocr, count: parsed.length, sum: parsed.reduce((a, r) => a + r.amount_cents, 0) });
+        for (const p of parsed) {
+          const tg = normT(p.tag); const hay = `${p.description} ${p.reference}`;
+          const term = allTerms.find(t => t.affiliation && hay.includes(t.affiliation.replace(/^0+/, '')));
+          const byTag = keys.find(x => new RegExp(`\\b${x.k}\\b`).test(tg));
+          const coOf = /no del gym|no es del|personal|ajeno/.test(tg) ? 'ignorar' : byTag?.id ?? term?.company_id ?? co;
+          const g = guessKind(p.description, allTerms);
+          const kind = /tarjeta/.test(tg) || term ? 'tarjeta' : /transfer/.test(tg) ? 'transferencia' : g.kind;
+          const r: Row = { ...p, reference: p.time ? `${p.reference}${p.reference ? ' · ' : ''}${p.time}` : p.reference, co: coOf, kind, terminal_id: term?.id ?? g.terminal_id, file: i };
+          const key = `${r.moved_on}|${r.amount_cents}|${r.description}|${r.reference}`;   // partes que se enciman: el mismo renglón en dos archivos
+          if (seen.has(key)) { dup++; continue; } seen.add(key); rows.push(r);
+        }
+      }
+      rows = rows.sort((a, b) => a.moved_on.localeCompare(b.moved_on) || a.time.localeCompare(b.time));
       // Transferencias sin clasificación: si hay un cobro en Caja con el mismo monto y fecha cercana en una sola sucursal, va a esa
-      const loose = rows.filter((r, i) => r.kind === 'transferencia' && !parsed[i]?.tag && r.co === co);
+      const loose = rows.filter(r => r.kind === 'transferencia' && !r.tag && r.co === co);
       if (loose.length && companies.length > 1) {
         const lo = addDays(rows[0].moved_on, -6), hi2 = addDays(rows[rows.length - 1].moved_on, 2);
         const pr = await supabase.from('sale_payments').select('amount_cents,paid_on,payment_methods!inner(kind),sales!inner(company_id,cancelled_at)')
@@ -182,18 +198,20 @@ export default function BankReconcile({ co }: { co: string }) {
           if (cos.size === 1) { r.co = [...cos][0]; r.hint = 'por cobro en Caja'; }
         }
       }
-      setPreview({ file: f.name, rows, total, ocr });
+      setPreview({ files, rows, dup });
     } catch (e) { setMsg((e as Error).message); }
     setBusy(false); setProg(null);
   }
   async function importIt() {
-    if (!preview) return; if (!account.trim()) return setMsg('Escribe a qué cuenta pertenece el estado (ej. Santander ESGILA).');
+    if (!preview) return;
+    if (preview.files.some(f => !f.account.trim())) return setMsg('Escribe a qué cuenta pertenece cada archivo (ej. Santander PYME).');
     setBusy(true); setMsg(null);
-    try { localStorage.setItem('conc.cuenta', account.trim()); } catch { /* sin almacenamiento */ }
+    if (preview.files.length === 1) try { localStorage.setItem('conc.cuenta', preview.files[0].account.trim()); } catch { /* sin almacenamiento */ }
     const groups = new Map<string, Row[]>();
-    for (const r of preview.rows) { const c = r.co === 'ignorar' ? co : r.co; groups.set(c, [...(groups.get(c) ?? []), r]); }
-    for (const [c, rs] of groups) {
-      const st = await supabase.from('bank_statements').insert({ company_id: c, account_name: account.trim(), file_name: preview.file }).select('id').single();
+    for (const r of preview.rows) { const k = `${r.co === 'ignorar' ? co : r.co}|${r.file}`; groups.set(k, [...(groups.get(k) ?? []), r]); }
+    for (const [k, rs] of groups) {
+      const [c, fi] = k.split('|'); const pf = preview.files[+fi];
+      const st = await supabase.from('bank_statements').insert({ company_id: c, account_name: pf.account.trim(), file_name: pf.name }).select('id').single();
       if (st.error) { setBusy(false); return setMsg(`${companies.find(x => x.id === c)?.trade_name}: ${st.error.message}`); }
       const rows = rs.map(r => ({ company_id: c, statement_id: st.data.id, moved_on: r.moved_on, description: r.description, reference: r.reference, amount_cents: r.amount_cents,
         kind: r.kind, terminal_id: r.terminal_id && r.co !== 'ignorar' ? r.terminal_id : null,
@@ -225,17 +243,21 @@ export default function BankReconcile({ co }: { co: string }) {
       <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white p-3 shadow-sm">
         <input type="month" className={field} value={month} onChange={e => setMonth(e.target.value)} />
         {canEdit && <>
-          <input className={`${field} w-48`} placeholder="Cuenta (ej. Santander Viñedos)" value={account} onChange={e => setAccount(e.target.value)} />
-          <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-sm">📄 Subir estado de cuenta (PDF, Excel o CSV)<input type="file" accept=".csv,.xls,.xlsx,.pdf,application/pdf" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readFile(f); e.target.value = ''; }} /></label>
+          <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-sm">📄 Subir estados de cuenta (PDF, Excel o CSV · uno o varios)<input type="file" multiple accept=".csv,.xls,.xlsx,.pdf,application/pdf" className="hidden" onChange={e => { const fs = [...(e.target.files ?? [])]; if (fs.length) readFiles(fs); e.target.value = ''; }} /></label>
           {exactCount > 0 && <button className={btn} disabled={busy} onClick={acceptAll}>✓ Conciliar {exactCount} sugerencias</button>}</>}
       </div>
       {prog && <p className="rounded-lg bg-sky-50 p-2 text-sm text-sky-800">⏳ {prog} (los estados de Santander vienen como imagen; leer cada página tarda unos segundos)</p>}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
       {preview && <div className="space-y-2 rounded-xl border border-brand/30 bg-white p-3 text-sm">
-        <p><b>{preview.file}</b>: {preview.rows.length} depósitos por {money(preview.rows.reduce((a, r) => a + r.amount_cents, 0))} ({preview.rows[0].moved_on} a {preview.rows[preview.rows.length - 1].moved_on}). Los que ya se habían importado no se duplican.</p>
-        {preview.total !== null && (() => { const got = preview.rows.reduce((a, r) => a + r.amount_cents, 0); const ok = Math.abs(got - preview.total!) < 1; return (
-          <p className={`rounded-lg p-2 text-sm ${ok ? 'bg-green-50 text-green-800' : 'bg-amber-50 text-amber-800'}`}>{ok ? '✓' : '⚠'} El estado de cuenta dice {money(preview.total!)} en depósitos; se leyeron {money(got)}.
-            {!ok && ` Falta(n) ${money(preview.total! - got)}: revisa contra el PDF antes de importar${preview.ocr ? ' (el PDF se leyó con OCR y algún número pudo salir mal)' : ''}.`}</p>); })()}
+        <p>{preview.rows.length} depósitos por {money(preview.rows.reduce((a, r) => a + r.amount_cents, 0))} ({preview.rows[0].moved_on} a {preview.rows[preview.rows.length - 1].moved_on}).
+          {preview.dup > 0 && ` ${preview.dup} renglones venían repetidos entre archivos y se tomaron una sola vez.`} Lo que ya se había importado antes no se duplica.</p>
+        <div className="space-y-1">{preview.files.map((f, i) => { const ok = f.total === null ? null : Math.abs(f.sum - f.total) < 1; return (
+          <div key={i} className={`flex flex-wrap items-center gap-2 rounded-lg p-2 text-sm ${ok === false ? 'bg-amber-50 text-amber-800' : ok ? 'bg-green-50 text-green-800' : 'bg-slate-50'}`}>
+            <span className="min-w-0 flex-1 truncate"><b>{f.name}</b> · {f.count} depósitos · {money(f.sum)}
+              {f.total !== null && (ok ? ' · ✓ cuadra con el total del estado' : ` · ⚠ el estado dice ${money(f.total)}${f.ocr ? ' (leído con OCR: revisa antes de importar)' : ''}`)}</span>
+            <label className="flex items-center gap-1 text-xs">Cuenta<input className="rounded border px-2 py-1 text-sm" value={f.account}
+              onChange={e => setPreview(pv => pv && ({ ...pv, files: pv.files.map((x, j) => j === i ? { ...x, account: e.target.value } : x) }))} /></label>
+          </div>); })}</div>
         <p className="flex flex-wrap gap-2">{[...companies.map(c => [c.id, c.trade_name]), ['ignorar', 'No es del gym']].map(([id, name]) => { const rs = preview.rows.filter(r => r.co === id); return rs.length
           ? <span key={id} className={`rounded-full px-3 py-1 text-xs ${id === 'ignorar' ? 'bg-slate-100 text-slate-600' : 'bg-brand/10 text-brand'}`}>{name}: {rs.length} · {money(rs.reduce((a, r) => a + r.amount_cents, 0))}</span> : null; })}</p>
         <p className="text-xs text-slate-500">La sucursal sale de la columna de clasificación del archivo (ej. «Transferencia Viñedos», «Tarjeta Car», «No del Gym»), de la afiliación de la terminal o, en transferencias, del cobro en Caja con el mismo monto; si no se sabe, va a la sucursal elegida. Revisa y cámbiala aquí si hace falta.</p>
