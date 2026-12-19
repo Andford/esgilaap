@@ -358,8 +358,9 @@ module.exports = {
 ['h2', 'caja-conciliacion', 'Conciliación bancaria'],
 ['p', 'Compara los depósitos del banco con los cobros por transferencia y tarjeta. Necesita el permiso Caja → Configurar.'],
 ['ol', [
-  'Descarga el estado de cuenta del mes en Excel o CSV desde la banca en línea.',
-  'En **Caja → Conciliación bancaria**, escribe la cuenta (por ejemplo, «Santander Viñedos») y toca **📄 Subir estado de cuenta**. Revisa la vista previa e **Importar**. Si subes el mismo archivo otra vez, no se duplica.',
+  'Descarga el estado de cuenta del mes en **PDF, Excel o CSV** desde la banca en línea, o usa tu hoja de bancos (fecha, hora, concepto, depósito, referencia y una columna de clasificación como «Transferencia Viñedos», «Tarjeta Car» o «No del Gym»). Se aceptan varias tablas lado a lado en la misma hoja.',
+  'En **Caja → Conciliación bancaria**, escribe la cuenta (por ejemplo, «Santander ESGILA») y toca **📄 Subir estado de cuenta**.',
+  'En la vista previa, cada depósito ya trae su sucursal (de la clasificación del archivo o de la afiliación de la terminal) y su tipo; cámbialos si hace falta. Los marcados «No es del gym» quedan como «no son cobros». Toca **Importar**: cada depósito se guarda en su sucursal. Si subes el mismo archivo otra vez, no se duplica.',
   'Cada depósito trae una **sugerencia**: transferencias con el mismo monto y fecha cercana; depósitos de terminal con los cobros con tarjeta del día anterior menos la comisión.',
   'Toca **✓ Conciliar** en cada uno o **✓ Conciliar N sugerencias** para todas las exactas.',
   'Si no hay sugerencia, **Elegir cobros** te deja marcar uno o varios cobros y ver la diferencia (con nota si hay comisión).',

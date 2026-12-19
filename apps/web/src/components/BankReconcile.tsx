@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
+import { parseStatement, pdfToRows, type Parsed, type PdfItem } from '../lib/bankParse';
 import { supabase } from '../lib/supabase';
 import { formatMXN } from '../lib/money';
 import { useAuth } from '../lib/auth';
@@ -20,43 +21,24 @@ const MAX_FEE = 0.06;          // comisión máxima que se acepta entre lo cobra
 interface Term { id: string; name: string; affiliation: string | null }
 interface Mov { id: string; moved_on: string; description: string; reference: string; amount_cents: number; kind: string; terminal_id: string | null; status: string; note: string | null; matched_name: string | null }
 interface Pay { id: string; amount_cents: number; paid_on: string; reference: string | null; kind: string; method: string; folio: number; customer: string; student_id: string | null; terminal_id: string | null }
-interface Parsed { moved_on: string; description: string; reference: string; amount_cents: number }
+type Row = Parsed & { co: string; kind: string; terminal_id: string | null };
+interface TermAll extends Term { company_id: string }
+const normT = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-// ---------- Lectura del estado de cuenta ----------
-const MES: Record<string, number> = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, jan: 1, apr: 4, aug: 8, dec: 12 };
-function toDate(v: unknown): string | null {
-  if (v instanceof Date && !isNaN(v.getTime())) return iso(new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), 12)));
-  if (typeof v === 'number' && v > 30000 && v < 80000) return iso(new Date(Date.UTC(1899, 11, 30) + v * DAY));
-  const s = String(v ?? '').trim().toLowerCase(); if (!s) return null;
-  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})[-/ ]([a-z]{3})[a-z]*\.?[-/ ](\d{2,4})/); if (m && MES[m[2]]) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${String(MES[m[2]]).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/); if (m) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;   // dd/mm/aaaa (formato de bancos en México)
-  return null;
-}
-function toCents(v: unknown): number {
-  if (typeof v === 'number') return Math.round(v * 100);
-  const s = String(v ?? '').replace(/[$\s,]/g, '').replace(/^\((.*)\)$/, '-$1'); const n = Number(s);
-  return isFinite(n) ? Math.round(n * 100) : 0;
-}
-export function parseStatement(rows: unknown[][]): Parsed[] {
-  const hi = rows.findIndex(r => r.some(c => /fecha/i.test(String(c ?? ''))) && r.some(c => /importe|monto|abono|dep[oó]sito|cr[eé]dito|cargo|retiro/i.test(String(c ?? ''))));
-  if (hi < 0) throw new Error('No encontré los encabezados (Fecha, Depósito/Abono o Importe). Exporta el estado de cuenta en Excel o CSV desde la banca en línea.');
-  const h = rows[hi].map(c => String(c ?? '').toLowerCase());
-  const col = (re: RegExp) => h.findIndex(x => re.test(x));
-  const cDate = col(/fecha/), cDep = col(/dep[oó]sito|abono|cr[eé]dito|ingreso/), cWd = col(/retiro|cargo|d[eé]bito|egreso/), cAmt = col(/importe|monto/);
-  const cDesc = col(/descrip|concepto|detalle|movimiento/), cRef = col(/referencia|rastreo|folio|autoriz/);
-  const out: Parsed[] = [];
-  for (const r of rows.slice(hi + 1)) {
-    const d = toDate(r[cDate]); if (!d) continue;
-    let amt = cDep >= 0 ? toCents(r[cDep]) : 0;
-    if (cDep < 0 && cAmt >= 0) amt = toCents(r[cAmt]);                                 // una sola columna con signo
-    if (cDep >= 0 && !amt && cAmt >= 0 && cWd < 0) amt = toCents(r[cAmt]);
-    if (cWd >= 0 && toCents(r[cWd]) && !(cDep >= 0 && toCents(r[cDep]))) continue;       // es retiro
-    if (amt <= 0) continue;
-    out.push({ moved_on: d, amount_cents: amt, description: String(r[cDesc] ?? '').trim().slice(0, 300), reference: cRef >= 0 ? String(r[cRef] ?? '').trim().slice(0, 120) : '' });
+// PDF: pdf.js se carga del CDN solo cuando se sube un PDF (no pesa en la app)
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
+async function readPdf(buf: ArrayBuffer): Promise<unknown[][]> {
+  type PdfJs = { GlobalWorkerOptions: { workerSrc: string }; getDocument: (o: { data: Uint8Array }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<{ getTextContent: () => Promise<{ items: { str?: string; transform: number[]; width: number }[] }> }> }> } };
+  const pdfjs = await import(/* @vite-ignore */ `${PDFJS}/pdf.min.mjs`) as PdfJs;
+  pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise; const pages: PdfItem[][] = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const tc = await (await doc.getPage(i)).getTextContent();
+    pages.push(tc.items.filter(it => typeof it.str === 'string').map(it => ({ str: it.str!, x: it.transform[4], y: it.transform[5], w: it.width })));
   }
-  return out;
+  return pdfToRows(pages);
 }
+
 const guessKind = (desc: string, terms: Term[]) => {
   const t = terms.find(x => x.affiliation && desc.includes(x.affiliation));
   if (t) return { kind: 'tarjeta', terminal_id: t.id };
@@ -90,12 +72,12 @@ function suggest(m: Mov, pays: Pay[], used: Set<string>): Sug | null {
 }
 
 export default function BankReconcile({ co }: { co: string }) {
-  const { can } = useAuth(); const canEdit = can('cashbox', 'configure');
+  const { can, companies } = useAuth(); const canEdit = can('cashbox', 'configure');
   const [month, setMonth] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }).slice(0, 7));
   const [movs, setMovs] = useState<Mov[]>([]); const [pays, setPays] = useState<Pay[]>([]); const [links, setLinks] = useState<{ movement_id: string; sale_payment_id: string }[]>([]);
   const [terms, setTerms] = useState<Term[]>([]); const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<'pendiente' | 'conciliado' | 'ignorado' | 'todos'>('pendiente'); const [pick, setPick] = useState<Mov | null>(null);
-  const [preview, setPreview] = useState<{ file: string; rows: Parsed[] } | null>(null);
+  const [preview, setPreview] = useState<{ file: string; rows: Row[] } | null>(null);
   const [account, setAccount] = useState(() => { try { return localStorage.getItem('conc.cuenta') ?? ''; } catch { return ''; } });
   const from = `${month}-01`, to = addDays(iso(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0, 12))), 0);
 
@@ -104,7 +86,7 @@ export default function BankReconcile({ co }: { co: string }) {
     const [rm, rp, rt] = await Promise.all([
       supabase.from('bank_movements').select('id,moved_on,description,reference,amount_cents,kind,terminal_id,status,note,matched_name').eq('company_id', co).gte('moved_on', from).lte('moved_on', to).order('moved_on').limit(3000),
       supabase.from('sale_payments').select('id,amount_cents,paid_on,reference,payment_methods!inner(kind,name),sales!inner(company_id,folio,customer_name,student_id,cancelled_at,students(full_name))')
-        .eq('sales.company_id', co).is('sales.cancelled_at', null).in('payment_methods.kind', ['transferencia', 'tarjeta']).gte('paid_on', addDays(from, -6)).lte('paid_on', to).is('evo_ref', null).limit(5000),
+        .eq('sales.company_id', co).is('sales.cancelled_at', null).in('payment_methods.kind', ['transferencia', 'tarjeta']).gte('paid_on', addDays(from, -6)).lte('paid_on', to).limit(5000),
       supabase.from('card_terminals').select('id,name,affiliation').eq('company_id', co).eq('is_active', true),
     ]);
     if (rm.error || rp.error) return setMsg((rm.error ?? rp.error)!.message);
@@ -141,24 +123,48 @@ export default function BankReconcile({ co }: { co: string }) {
   const notInBank = pays.filter(p => !used.has(p.id) && p.paid_on >= from && diffDays(iso(new Date()), p.paid_on) > 3);
 
   async function readFile(f: File) {
-    setMsg(null);
+    setMsg(null); setBusy(true);
     try {
-      const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true });
-      const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
-      const p = parseStatement(rows); if (!p.length) throw new Error('El archivo no tiene depósitos.');
-      setPreview({ file: f.name, rows: p });
+      const buf = await f.arrayBuffer(); let parsed: Parsed[] = [];
+      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') parsed = parseStatement(await readPdf(buf));
+      else {
+        const wb = XLSX.read(buf, { cellDates: false }); const errs: string[] = [];
+        for (const n of wb.SheetNames) { try { parsed.push(...parseStatement(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, raw: true, defval: null }))); } catch (e) { errs.push((e as Error).message); } }
+        if (!parsed.length && errs.length) throw new Error(errs[0]);
+      }
+      if (!parsed.length) throw new Error('El archivo no tiene depósitos.');
+      const tr = await supabase.from('card_terminals').select('id,name,affiliation,company_id').eq('is_active', true);
+      const allTerms = (tr.data ?? []) as TermAll[];
+      const keys = companies.map(c => ({ id: c.id, k: normT(c.trade_name).replace(/^esgila\s*/, '').trim() })).filter(x => x.k);
+      const rows: Row[] = parsed.map(p => {
+        const tag = normT(p.tag); const hay = `${p.description} ${p.reference}`;
+        const term = allTerms.find(t => t.affiliation && hay.includes(t.affiliation.replace(/^0+/, '')));
+        const byTag = keys.find(x => new RegExp(`\\b${x.k}\\b`).test(tag));
+        const coOf = /no del gym|no es del|personal|ajeno/.test(tag) ? 'ignorar' : byTag?.id ?? term?.company_id ?? co;
+        const g = guessKind(p.description, allTerms);
+        const kind = /tarjeta/.test(tag) || term ? 'tarjeta' : /transfer/.test(tag) ? 'transferencia' : g.kind;
+        return { ...p, reference: p.time ? `${p.reference}${p.reference ? ' · ' : ''}${p.time}` : p.reference, co: coOf, kind, terminal_id: term?.id ?? g.terminal_id };
+      }).sort((a, b) => a.moved_on.localeCompare(b.moved_on) || a.time.localeCompare(b.time));
+      setPreview({ file: f.name, rows });
     } catch (e) { setMsg((e as Error).message); }
+    setBusy(false);
   }
   async function importIt() {
-    if (!preview) return; if (!account.trim()) return setMsg('Escribe a qué cuenta pertenece el estado (ej. Santander Viñedos).');
+    if (!preview) return; if (!account.trim()) return setMsg('Escribe a qué cuenta pertenece el estado (ej. Santander ESGILA).');
     setBusy(true); setMsg(null);
     try { localStorage.setItem('conc.cuenta', account.trim()); } catch { /* sin almacenamiento */ }
-    const st = await supabase.from('bank_statements').insert({ company_id: co, account_name: account.trim(), file_name: preview.file }).select('id').single();
-    if (st.error) { setBusy(false); return setMsg(st.error.message); }
-    const rows = preview.rows.map(r => ({ ...r, company_id: co, statement_id: st.data.id, ...guessKind(r.description, terms) }));
-    for (let i = 0; i < rows.length; i += 500) {
-      const { error } = await supabase.from('bank_movements').upsert(rows.slice(i, i + 500), { onConflict: 'company_id,moved_on,amount_cents,description,reference', ignoreDuplicates: true });
-      if (error) { setBusy(false); return setMsg(error.message); }
+    const groups = new Map<string, Row[]>();
+    for (const r of preview.rows) { const c = r.co === 'ignorar' ? co : r.co; groups.set(c, [...(groups.get(c) ?? []), r]); }
+    for (const [c, rs] of groups) {
+      const st = await supabase.from('bank_statements').insert({ company_id: c, account_name: account.trim(), file_name: preview.file }).select('id').single();
+      if (st.error) { setBusy(false); return setMsg(`${companies.find(x => x.id === c)?.trade_name}: ${st.error.message}`); }
+      const rows = rs.map(r => ({ company_id: c, statement_id: st.data.id, moved_on: r.moved_on, description: r.description, reference: r.reference, amount_cents: r.amount_cents,
+        kind: r.kind, terminal_id: r.terminal_id && r.co !== 'ignorar' ? r.terminal_id : null,
+        status: r.co === 'ignorar' ? 'ignorado' : 'pendiente', note: r.co === 'ignorar' ? `No es del gym${r.tag ? ` (archivo: ${r.tag})` : ''}` : r.tag ? `Archivo: ${r.tag}` : null }));
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await supabase.from('bank_movements').upsert(rows.slice(i, i + 500), { onConflict: 'company_id,moved_on,amount_cents,description,reference', ignoreDuplicates: true });
+        if (error) { setBusy(false); return setMsg(error.message); }
+      }
     }
     setBusy(false); setPreview(null); setMonth(preview.rows.map(r => r.moved_on).sort().slice(-1)[0].slice(0, 7)); load();
   }
@@ -183,14 +189,22 @@ export default function BankReconcile({ co }: { co: string }) {
         <input type="month" className={field} value={month} onChange={e => setMonth(e.target.value)} />
         {canEdit && <>
           <input className={`${field} w-48`} placeholder="Cuenta (ej. Santander Viñedos)" value={account} onChange={e => setAccount(e.target.value)} />
-          <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-sm">📄 Subir estado de cuenta<input type="file" accept=".csv,.xls,.xlsx" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readFile(f); e.target.value = ''; }} /></label>
+          <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-sm">📄 Subir estado de cuenta (PDF, Excel o CSV)<input type="file" accept=".csv,.xls,.xlsx,.pdf,application/pdf" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readFile(f); e.target.value = ''; }} /></label>
           {exactCount > 0 && <button className={btn} disabled={busy} onClick={acceptAll}>✓ Conciliar {exactCount} sugerencias</button>}</>}
       </div>
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
       {preview && <div className="space-y-2 rounded-xl border border-brand/30 bg-white p-3 text-sm">
         <p><b>{preview.file}</b>: {preview.rows.length} depósitos por {money(preview.rows.reduce((a, r) => a + r.amount_cents, 0))} ({preview.rows[0].moved_on} a {preview.rows[preview.rows.length - 1].moved_on}). Los que ya se habían importado no se duplican.</p>
-        <div className="max-h-48 overflow-auto"><table className="w-full text-xs"><tbody>{preview.rows.slice(0, 30).map((r, i) => <tr key={i} className="border-t"><td className="px-2 py-1">{r.moved_on}</td><td className="px-2 py-1">{r.description}</td><td className="px-2 py-1 text-right">{money(r.amount_cents)}</td></tr>)}</tbody></table></div>
-        <div className="flex gap-2"><button className={btn} disabled={busy} onClick={importIt}>Importar</button><button className="rounded-lg border px-3 py-1.5" onClick={() => setPreview(null)}>Cancelar</button></div>
+        <p className="flex flex-wrap gap-2">{[...companies.map(c => [c.id, c.trade_name]), ['ignorar', 'No es del gym']].map(([id, name]) => { const rs = preview.rows.filter(r => r.co === id); return rs.length
+          ? <span key={id} className={`rounded-full px-3 py-1 text-xs ${id === 'ignorar' ? 'bg-slate-100 text-slate-600' : 'bg-brand/10 text-brand'}`}>{name}: {rs.length} · {money(rs.reduce((a, r) => a + r.amount_cents, 0))}</span> : null; })}</p>
+        <p className="text-xs text-slate-500">La sucursal sale de la columna de clasificación del archivo (ej. «Transferencia Viñedos», «Tarjeta Car», «No del Gym») o de la afiliación de la terminal; si no dice, va a la sucursal elegida. Revisa y cámbiala aquí si hace falta.</p>
+        <div className="max-h-80 overflow-auto"><table className="w-full text-xs"><thead className="sticky top-0 bg-slate-50 text-left text-slate-500"><tr><th className="px-2 py-1">Fecha</th><th className="px-2 py-1">Movimiento</th><th className="px-2 py-1 text-right">Depósito</th><th className="px-2 py-1">Tipo</th><th className="px-2 py-1">Sucursal</th></tr></thead>
+          <tbody>{preview.rows.map((r, i) => { const setR = (p: Partial<Row>) => setPreview(pv => pv && ({ ...pv, rows: pv.rows.map((x, j) => j === i ? { ...x, ...p } : x) })); return <tr key={i} className={`border-t ${r.co === 'ignorar' ? 'opacity-50' : ''}`}>
+            <td className="whitespace-nowrap px-2 py-1">{r.moved_on}{r.time ? ` ${r.time}` : ''}</td><td className="px-2 py-1">{r.description}{r.tag && <span className="block text-[10px] text-slate-400">{r.tag}</span>}</td>
+            <td className="px-2 py-1 text-right">{money(r.amount_cents)}</td>
+            <td className="px-2 py-1"><select className="rounded border px-1" value={r.kind} onChange={e => setR({ kind: e.target.value })}><option value="transferencia">Transferencia</option><option value="tarjeta">Tarjeta</option><option value="otro">Otro</option></select></td>
+            <td className="px-2 py-1"><select className="rounded border px-1" value={r.co} onChange={e => setR({ co: e.target.value })}>{companies.map(c => <option key={c.id} value={c.id}>{c.trade_name}</option>)}<option value="ignorar">No es del gym</option></select></td></tr>; })}</tbody></table></div>
+        <div className="flex gap-2"><button className={btn} disabled={busy} onClick={importIt}>{busy ? 'Importando…' : 'Importar'}</button><button className="rounded-lg border px-3 py-1.5" onClick={() => setPreview(null)}>Cancelar</button></div>
       </div>}
 
       <div className="grid gap-2 sm:grid-cols-3">
