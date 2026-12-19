@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { parseStatement, pdfToRows, type Parsed, type PdfItem } from '../lib/bankParse';
+import { parseStatement, pdfToRows, statementDepositTotal, tidyBankRow, type Parsed, type PdfItem } from '../lib/bankParse';
 import { supabase } from '../lib/supabase';
 import { formatMXN } from '../lib/money';
 import { useAuth } from '../lib/auth';
@@ -21,22 +21,45 @@ const MAX_FEE = 0.06;          // comisión máxima que se acepta entre lo cobra
 interface Term { id: string; name: string; affiliation: string | null }
 interface Mov { id: string; moved_on: string; description: string; reference: string; amount_cents: number; kind: string; terminal_id: string | null; status: string; note: string | null; matched_name: string | null }
 interface Pay { id: string; amount_cents: number; paid_on: string; reference: string | null; kind: string; method: string; folio: number; customer: string; student_id: string | null; terminal_id: string | null }
-type Row = Parsed & { co: string; kind: string; terminal_id: string | null };
+type Row = Parsed & { co: string; kind: string; terminal_id: string | null; hint?: string };
 interface TermAll extends Term { company_id: string }
 const normT = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-// PDF: pdf.js se carga del CDN solo cuando se sube un PDF (no pesa en la app)
-const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
-async function readPdf(buf: ArrayBuffer): Promise<unknown[][]> {
-  type PdfJs = { GlobalWorkerOptions: { workerSrc: string }; getDocument: (o: { data: Uint8Array }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<{ getTextContent: () => Promise<{ items: { str?: string; transform: number[]; width: number }[] }> }> }> } };
+// PDF: pdf.js (y el OCR, si el PDF no trae texto) se cargan del CDN solo cuando se sube un PDF
+// (window.__ESGILA_OCR permite apuntar a copias locales en pruebas)
+const LOCAL = (window as unknown as { __ESGILA_OCR?: { pdfjs: string; tess: string; opts: Record<string, unknown> } }).__ESGILA_OCR;
+const PDFJS = LOCAL?.pdfjs ?? 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
+const TESS = LOCAL?.tess ?? 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js';
+type PdfPage = { getTextContent: () => Promise<{ items: { str?: string; transform: number[]; width: number }[] }>;
+  getViewport: (o: { scale: number }) => { width: number; height: number }; render: (o: { canvasContext: CanvasRenderingContext2D; viewport: unknown }) => { promise: Promise<void> } };
+async function readPdf(buf: ArrayBuffer, progress: (m: string) => void): Promise<{ rows: unknown[][]; total: number | null; ocr: boolean }> {
+  type PdfJs = { GlobalWorkerOptions: { workerSrc: string }; getDocument: (o: { data: Uint8Array }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<PdfPage> }> } };
   const pdfjs = await import(/* @vite-ignore */ `${PDFJS}/pdf.min.mjs`) as PdfJs;
   pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`;
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise; const pages: PdfItem[][] = [];
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise; let pages: PdfItem[][] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const tc = await (await doc.getPage(i)).getTextContent();
-    pages.push(tc.items.filter(it => typeof it.str === 'string').map(it => ({ str: it.str!, x: it.transform[4], y: it.transform[5], w: it.width })));
+    pages.push(tc.items.filter(it => typeof it.str === 'string' && it.str.trim()).map(it => ({ str: it.str!, x: it.transform[4], y: it.transform[5], w: it.width })));
   }
-  return pdfToRows(pages);
+  if (pages.flat().length > 30) return { rows: pdfToRows(pages), total: statementDepositTotal(pages), ocr: false };
+  // Sin texto (los estados de Santander vienen como imagen): se lee con OCR, página por página
+  type Tess = { createWorker: (lang: string, oem?: number, opts?: Record<string, unknown>) => Promise<{ setParameters: (p: Record<string, string>) => Promise<unknown>; recognize: (c: HTMLCanvasElement) => Promise<{ data: { words: { text: string; bbox: { x0: number; y0: number; x1: number; y1: number } }[] } }>; terminate: () => Promise<unknown> }> };
+  progress('Preparando la lectura del PDF (OCR)…');
+  const T = (await import(/* @vite-ignore */ TESS)) as { default?: Tess; createWorker?: Tess['createWorker'] }; const tess: Tess = T.createWorker ? (T as Tess) : T.default!;
+  const worker = await tess.createWorker('spa', 1, LOCAL?.opts); await worker.setParameters({ tessedit_pageseg_mode: '6' });
+  pages = [];
+  try {
+    for (let i = 1; i <= doc.numPages; i++) {
+      progress(`Leyendo página ${i} de ${doc.numPages}…`);
+      const page = await doc.getPage(i); const vp = page.getViewport({ scale: 200 / 72 });
+      const canvas = document.createElement('canvas'); canvas.width = vp.width; canvas.height = vp.height;
+      const ctx = canvas.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const { data } = await worker.recognize(canvas);
+      pages.push(data.words.filter(w => w.text.trim()).map(w => ({ str: w.text, x: w.bbox.x0, y: -(w.bbox.y0 + w.bbox.y1) / 2, w: w.bbox.x1 - w.bbox.x0 })));
+    }
+  } finally { await worker.terminate(); }
+  return { rows: pdfToRows(pages, 9), total: statementDepositTotal(pages, 9), ocr: true };
 }
 
 const guessKind = (desc: string, terms: Term[]) => {
@@ -77,7 +100,7 @@ export default function BankReconcile({ co }: { co: string }) {
   const [movs, setMovs] = useState<Mov[]>([]); const [pays, setPays] = useState<Pay[]>([]); const [links, setLinks] = useState<{ movement_id: string; sale_payment_id: string }[]>([]);
   const [terms, setTerms] = useState<Term[]>([]); const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<'pendiente' | 'conciliado' | 'ignorado' | 'todos'>('pendiente'); const [pick, setPick] = useState<Mov | null>(null);
-  const [preview, setPreview] = useState<{ file: string; rows: Row[] } | null>(null);
+  const [preview, setPreview] = useState<{ file: string; rows: Row[]; total: number | null; ocr: boolean } | null>(null); const [prog, setProg] = useState<string | null>(null);
   const [account, setAccount] = useState(() => { try { return localStorage.getItem('conc.cuenta') ?? ''; } catch { return ''; } });
   const from = `${month}-01`, to = addDays(iso(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0, 12))), 0);
 
@@ -125,14 +148,16 @@ export default function BankReconcile({ co }: { co: string }) {
   async function readFile(f: File) {
     setMsg(null); setBusy(true);
     try {
-      const buf = await f.arrayBuffer(); let parsed: Parsed[] = [];
-      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') parsed = parseStatement(await readPdf(buf));
+      const buf = await f.arrayBuffer(); let parsed: Parsed[] = []; let total: number | null = null; let ocr = false;
+      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') { const r = await readPdf(buf, setProg); parsed = parseStatement(r.rows); total = r.total; ocr = r.ocr; }
       else {
         const wb = XLSX.read(buf, { cellDates: false }); const errs: string[] = [];
         for (const n of wb.SheetNames) { try { parsed.push(...parseStatement(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, raw: true, defval: null }))); } catch (e) { errs.push((e as Error).message); } }
         if (!parsed.length && errs.length) throw new Error(errs[0]);
       }
       if (!parsed.length) throw new Error('El archivo no tiene depósitos.');
+      parsed = parsed.map(tidyBankRow);
+      if (!account.trim()) setAccount(f.name.replace(/\.[a-z]+$/i, '').replace(/ESTADO_DE_CUENTA-?/i, '').replace(/[-_]?(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE).*$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60));
       const tr = await supabase.from('card_terminals').select('id,name,affiliation,company_id').eq('is_active', true);
       const allTerms = (tr.data ?? []) as TermAll[];
       const keys = companies.map(c => ({ id: c.id, k: normT(c.trade_name).replace(/^esgila\s*/, '').trim() })).filter(x => x.k);
@@ -145,9 +170,21 @@ export default function BankReconcile({ co }: { co: string }) {
         const kind = /tarjeta/.test(tag) || term ? 'tarjeta' : /transfer/.test(tag) ? 'transferencia' : g.kind;
         return { ...p, reference: p.time ? `${p.reference}${p.reference ? ' · ' : ''}${p.time}` : p.reference, co: coOf, kind, terminal_id: term?.id ?? g.terminal_id };
       }).sort((a, b) => a.moved_on.localeCompare(b.moved_on) || a.time.localeCompare(b.time));
-      setPreview({ file: f.name, rows });
+      // Transferencias sin clasificación: si hay un cobro en Caja con el mismo monto y fecha cercana en una sola sucursal, va a esa
+      const loose = rows.filter((r, i) => r.kind === 'transferencia' && !parsed[i]?.tag && r.co === co);
+      if (loose.length && companies.length > 1) {
+        const lo = addDays(rows[0].moved_on, -6), hi2 = addDays(rows[rows.length - 1].moved_on, 2);
+        const pr = await supabase.from('sale_payments').select('amount_cents,paid_on,payment_methods!inner(kind),sales!inner(company_id,cancelled_at)')
+          .eq('payment_methods.kind', 'transferencia').is('sales.cancelled_at', null).gte('paid_on', lo).lte('paid_on', hi2).limit(10000);
+        const pays = ((pr.data ?? []) as unknown as { amount_cents: number; paid_on: string; sales: { company_id: string } }[]);
+        for (const r of loose) {
+          const cos = new Set(pays.filter(p => Number(p.amount_cents) === r.amount_cents && diffDays(r.moved_on, p.paid_on) >= -2 && diffDays(r.moved_on, p.paid_on) <= 4).map(p => p.sales.company_id));
+          if (cos.size === 1) { r.co = [...cos][0]; r.hint = 'por cobro en Caja'; }
+        }
+      }
+      setPreview({ file: f.name, rows, total, ocr });
     } catch (e) { setMsg((e as Error).message); }
-    setBusy(false);
+    setBusy(false); setProg(null);
   }
   async function importIt() {
     if (!preview) return; if (!account.trim()) return setMsg('Escribe a qué cuenta pertenece el estado (ej. Santander ESGILA).');
@@ -192,15 +229,19 @@ export default function BankReconcile({ co }: { co: string }) {
           <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-sm">📄 Subir estado de cuenta (PDF, Excel o CSV)<input type="file" accept=".csv,.xls,.xlsx,.pdf,application/pdf" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readFile(f); e.target.value = ''; }} /></label>
           {exactCount > 0 && <button className={btn} disabled={busy} onClick={acceptAll}>✓ Conciliar {exactCount} sugerencias</button>}</>}
       </div>
+      {prog && <p className="rounded-lg bg-sky-50 p-2 text-sm text-sky-800">⏳ {prog} (los estados de Santander vienen como imagen; leer cada página tarda unos segundos)</p>}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
       {preview && <div className="space-y-2 rounded-xl border border-brand/30 bg-white p-3 text-sm">
         <p><b>{preview.file}</b>: {preview.rows.length} depósitos por {money(preview.rows.reduce((a, r) => a + r.amount_cents, 0))} ({preview.rows[0].moved_on} a {preview.rows[preview.rows.length - 1].moved_on}). Los que ya se habían importado no se duplican.</p>
+        {preview.total !== null && (() => { const got = preview.rows.reduce((a, r) => a + r.amount_cents, 0); const ok = Math.abs(got - preview.total!) < 1; return (
+          <p className={`rounded-lg p-2 text-sm ${ok ? 'bg-green-50 text-green-800' : 'bg-amber-50 text-amber-800'}`}>{ok ? '✓' : '⚠'} El estado de cuenta dice {money(preview.total!)} en depósitos; se leyeron {money(got)}.
+            {!ok && ` Falta(n) ${money(preview.total! - got)}: revisa contra el PDF antes de importar${preview.ocr ? ' (el PDF se leyó con OCR y algún número pudo salir mal)' : ''}.`}</p>); })()}
         <p className="flex flex-wrap gap-2">{[...companies.map(c => [c.id, c.trade_name]), ['ignorar', 'No es del gym']].map(([id, name]) => { const rs = preview.rows.filter(r => r.co === id); return rs.length
           ? <span key={id} className={`rounded-full px-3 py-1 text-xs ${id === 'ignorar' ? 'bg-slate-100 text-slate-600' : 'bg-brand/10 text-brand'}`}>{name}: {rs.length} · {money(rs.reduce((a, r) => a + r.amount_cents, 0))}</span> : null; })}</p>
-        <p className="text-xs text-slate-500">La sucursal sale de la columna de clasificación del archivo (ej. «Transferencia Viñedos», «Tarjeta Car», «No del Gym») o de la afiliación de la terminal; si no dice, va a la sucursal elegida. Revisa y cámbiala aquí si hace falta.</p>
+        <p className="text-xs text-slate-500">La sucursal sale de la columna de clasificación del archivo (ej. «Transferencia Viñedos», «Tarjeta Car», «No del Gym»), de la afiliación de la terminal o, en transferencias, del cobro en Caja con el mismo monto; si no se sabe, va a la sucursal elegida. Revisa y cámbiala aquí si hace falta.</p>
         <div className="max-h-80 overflow-auto"><table className="w-full text-xs"><thead className="sticky top-0 bg-slate-50 text-left text-slate-500"><tr><th className="px-2 py-1">Fecha</th><th className="px-2 py-1">Movimiento</th><th className="px-2 py-1 text-right">Depósito</th><th className="px-2 py-1">Tipo</th><th className="px-2 py-1">Sucursal</th></tr></thead>
           <tbody>{preview.rows.map((r, i) => { const setR = (p: Partial<Row>) => setPreview(pv => pv && ({ ...pv, rows: pv.rows.map((x, j) => j === i ? { ...x, ...p } : x) })); return <tr key={i} className={`border-t ${r.co === 'ignorar' ? 'opacity-50' : ''}`}>
-            <td className="whitespace-nowrap px-2 py-1">{r.moved_on}{r.time ? ` ${r.time}` : ''}</td><td className="px-2 py-1">{r.description}{r.tag && <span className="block text-[10px] text-slate-400">{r.tag}</span>}</td>
+            <td className="whitespace-nowrap px-2 py-1">{r.moved_on}{r.time ? ` ${r.time}` : ''}</td><td className="px-2 py-1">{r.description}{(r.tag || r.hint) && <span className="block text-[10px] text-slate-400">{[r.tag, r.hint && `sucursal ${r.hint}`].filter(Boolean).join(' · ')}</span>}</td>
             <td className="px-2 py-1 text-right">{money(r.amount_cents)}</td>
             <td className="px-2 py-1"><select className="rounded border px-1" value={r.kind} onChange={e => setR({ kind: e.target.value })}><option value="transferencia">Transferencia</option><option value="tarjeta">Tarjeta</option><option value="otro">Otro</option></select></td>
             <td className="px-2 py-1"><select className="rounded border px-1" value={r.co} onChange={e => setR({ co: e.target.value })}>{companies.map(c => <option key={c.id} value={c.id}>{c.trade_name}</option>)}<option value="ignorar">No es del gym</option></select></td></tr>; })}</tbody></table></div>

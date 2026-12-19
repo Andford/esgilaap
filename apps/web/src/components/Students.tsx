@@ -676,7 +676,6 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
   const cur = tabs.some(t => t[0] === tab) ? tab : 'perfil';
 
   return (<>
-    {cred && <CredentialModal s={s} onClose={() => setCred(false)} />}
     <Modal title={<span className="flex items-center gap-3"><Photo path={s.photo_path} size={44} /><span>{s.full_name}
       <span className="block text-xs font-normal text-slate-500">{age(s.birth_date)}{since !== null && s.is_active && s.kind !== 'prospecto' ? ` · alumna desde hace ${since} días` : ''}{plan ? ` · ${plan}` : ''}</span></span></span>} onClose={onClose} wide>
       <div className="flex flex-wrap items-center gap-2">
@@ -732,7 +731,8 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
         <p className="text-xs text-slate-500">Los cambios de plan, pagos y becas están en sus pestañas.</p>
       </div>}
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
-    </Modal></>
+    </Modal>
+    {cred && <CredentialModal s={s} onClose={() => setCred(false)} />}</>
   );
 }
 

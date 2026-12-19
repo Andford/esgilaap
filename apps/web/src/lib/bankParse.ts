@@ -15,7 +15,7 @@ export function toDate(v: unknown): string | null {
   if (typeof v === 'number' && v > 30000 && v < 80000) return iso(new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * DAY));
   const s = String(v ?? '').trim().toLowerCase(); if (!s) return null;
   let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})[-/ ]([a-z]{3})[a-z]*\.?[-/ ](\d{2,4})/); if (m && MES[m[2]]) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${String(MES[m[2]]).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  m = s.match(/^(\d{1,2})[-/ ]([a-z0-9]{3,5})\.?[-/ ](\d{2,4})/); if (m) m[2] = m[2].replace(/0/g, 'o').replace(/1/g, 'i').replace(/5/g, 's').replace(/(.)\1+/g, '$1').slice(0, 3); if (m && MES[m[2]]) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${String(MES[m[2]]).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/); if (m) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;   // dd/mm/aaaa
   return null;
 }
@@ -78,45 +78,121 @@ export function parseStatement(rows: unknown[][]): Parsed[] {
 export interface PdfItem { str: string; x: number; y: number; w: number }
 /** Convierte el texto posicionado de un PDF (por página) en renglones tipo hoja, usando el renglón de encabezados
  *  (Fecha … Depósitos/Abonos … Retiros … Saldo) para saber en qué columna cae cada monto. */
-export function pdfToRows(pages: PdfItem[][]): unknown[][] {
-  const out: unknown[][] = []; let header: { label: string; x: number }[] | null = null; let headerOut = false;
-  for (const items of pages) {
+const JUNK = /^[\[\]|¡!/\\{}()_—–-]+|[\[\]|¡!/\\{}()_—–]+$/g;      // bordes de tabla que el OCR lee como caracteres
+/** "22.973.00" o "135.228,53" (OCR) → "22973.00"; devuelve null si no es un monto con centavos */
+function amountToken(t: string): string | null {
+  const m = t.replace(/^\$/, '').match(/^-?\d{1,3}(?:[.,\s]\d{3})*[.,]\d{2}$/) ?? t.replace(/^\$/, '').match(/^-?\d+[.,]\d{2}$/);
+  if (!m) return null; const x = m[0]; return `${x.slice(0, -3).replace(/[.,\s]/g, '')}.${x.slice(-2)}`;
+}
+/** Convierte el texto posicionado de un PDF (por página) en renglones tipo hoja, usando el renglón de encabezados
+ *  (Fecha … Depósitos/Abonos … Retiros … Saldo) para saber en qué columna cae cada monto. Sirve para PDF con texto
+ *  y para el resultado del OCR (pasando una tolerancia de renglón mayor). */
+export function pdfToRows(pages: PdfItem[][], tol = 3): unknown[][] {
+  const out: unknown[][] = []; let header: { label: string; x: number; x0: number }[] | null = null; let headerOut = false;
+  for (const raw of pages) {
+    // separa palabras pegadas a bordes de tabla ("0000000|DEPOSITO") y limpia los bordes sueltos
+    const items: PdfItem[] = [];
+    for (const i of raw) {
+      const parts = i.str.split(/[|¡\[\]]+/); let off = 0;
+      for (const part of parts) {
+        const t = part.replace(JUNK, '').trim(); const k = i.str.indexOf(part, off); off = k + part.length;
+        if (t) items.push({ str: t, x: i.x + (i.w * Math.max(0, k)) / Math.max(1, i.str.length), y: i.y, w: (i.w * part.length) / Math.max(1, i.str.length) });
+      }
+    }
     const lines: PdfItem[][] = [];
-    for (const it of [...items].filter(i => i.str.trim()).sort((a, b) => b.y - a.y || a.x - b.x)) {
-      const l = lines.find(L => Math.abs(L[0].y - it.y) < 3); if (l) l.push(it); else lines.push([it]);
+    for (const it of [...items].sort((a, b) => b.y - a.y || a.x - b.x)) {
+      const l = lines.find(L => Math.abs(L[0].y - it.y) < tol); if (l) l.push(it); else lines.push([it]);
     }
     for (const l of lines) l.sort((a, b) => a.x - b.x);
+    let pageHeader = false;   // en cada página, lo que viene antes del encabezado (logotipo, datos del cliente) no se pega al movimiento anterior
     for (const l of lines) {
       const s = l.map(i => i.str).join(' ').toLowerCase();
+      if (/p[aá]gina \d+ de \d+|saldo final del periodo|total de movimientos/.test(s)) { pageHeader = false; continue; }   // pie de página o cierre de la tabla
       if (/fecha/.test(s) && (RE.dep.test(s) || RE.amt.test(s))) {
-        header = l.filter(i => /\w/.test(i.str)).map(i => ({ label: i.str.trim(), x: i.x + i.w / 2 }));
+        header = l.filter(i => /\w/.test(i.str)).map(i => ({ label: i.str, x: i.x + i.w / 2, x0: i.x }));
         if (!headerOut) { out.push(header.map(h => h.label)); headerOut = true; }
-        continue;
+        pageHeader = true; continue;
       }
       if (!header) continue;
-      const row: string[] = Array(header.length).fill('');
-      const first = l[0].str.trim();
-      if (!toDate(first) && !toDate(l.slice(0, 3).map(i => i.str.trim()).join(' '))) {
+      const isDate = !!(toDate(l[0].str) || toDate(l.slice(0, 3).map(i => i.str).join(' ')));
+      const descI = header.findIndex(h => RE.desc.test(h.label));
+      if (!isDate) {
         // continuación de la descripción del movimiento anterior
-        const prev = out[out.length - 1]; const di = header.findIndex(h => RE.desc.test(h.label));
-        if (prev && prev !== out[0] && di >= 0 && !l.some(i => toCents(i.str))) prev[di] = `${prev[di]} ${l.map(i => i.str).join(' ')}`.trim();
+        const prev = out[out.length - 1];
+        if (pageHeader && prev && prev !== out[0] && descI >= 0 && !l.some(i => amountToken(i.str))) prev[descI] = `${prev[descI]} ${l.map(i => i.str).join(' ')}`.trim();
         continue;
       }
+      pageHeader = true;
+      const row: string[] = Array(header.length).fill('');
+      const moneyCol = (h: { label: string }) => RE.dep.test(h.label) || RE.wd.test(h.label) || RE.amt.test(h.label) || /saldo/i.test(h.label);
       for (const it of l) {
-        const cx = it.x + it.w / 2; const isAmt = /^\$?-?[\d,]+\.\d{2}$/.test(it.str.trim());
-        let best = 0, bd = Infinity;
-        header.forEach((h, i) => { if (isAmt && !(RE.dep.test(h.label) || RE.wd.test(h.label) || RE.amt.test(h.label) || /saldo/i.test(h.label))) return;
-          const d = Math.abs(h.x - cx); if (d < bd) { bd = d; best = i; } });
-        if (!isAmt) { // texto: a la columna cuyo encabezado empieza antes (las descripciones son largas)
-          let k = 0; header.forEach((h, i) => { if (h.x - 40 <= cx) k = i; }); best = RE.dep.test(header[k].label) || RE.wd.test(header[k].label) || /saldo/i.test(header[k].label) ? Math.max(0, header.findIndex(h => RE.desc.test(h.label))) : k;
-        }
-        row[best] = row[best] ? `${row[best]} ${it.str.trim()}` : it.str.trim();
+        const cx = it.x + it.w / 2; const amt = amountToken(it.str);
+        let best = 0;
+        if (amt) { let bd = Infinity; header.forEach((h, i) => { if (!moneyCol(h)) return; const d = Math.abs(h.x - cx); if (d < bd) { bd = d; best = i; } }); }
+        else { header.forEach((h, i) => { if (h.x0 <= it.x + 15) best = i; }); if (moneyCol(header[best])) best = Math.max(0, descI); }
+        const v = amt ?? it.str;
+        row[best] = row[best] ? `${row[best]} ${v}` : v;
       }
-      // fecha partida en "01 OCT 2026"
-      const di = header.findIndex(h => RE.date.test(h.label)); if (di >= 0 && !toDate(row[di])) row[di] = l.slice(0, 3).map(i => i.str.trim()).join(' ');
+      const di = header.findIndex(h => RE.date.test(h.label));
+      if (di >= 0 && !toDate(row[di])) row[di] = l.slice(0, 3).map(i => i.str).join(' ');   // fecha partida en "01 OCT 2026"
       out.push(row);
     }
   }
-  if (!out.length) throw new Error('No encontré la tabla de movimientos en el PDF (renglón con Fecha y Depósitos/Abonos). Si es un PDF escaneado, descarga el Excel desde la banca en línea.');
+  if (out.length < 2) throw new Error('No encontré la tabla de movimientos en el PDF (renglón con Fecha y Depósitos/Abonos).');
+  fixWithBalances(out);
   return out;
+}
+
+/** Revisa cada renglón con el saldo: saldo anterior + depósito − retiro = saldo. Si no cuadra pero el renglón siguiente
+ *  confirma el saldo, el número mal leído (OCR) es el depósito o el retiro y se corrige con el saldo. */
+export function fixWithBalances(rows: unknown[][]): number {
+  const h = (rows[0] as string[]).map(x => String(x));
+  const iD = h.findIndex(x => RE.dep.test(x)), iR = h.findIndex(x => RE.wd.test(x)), iS = h.findIndex(x => /saldo/i.test(x));
+  if (iD < 0 || iR < 0 || iS < 0) return 0;
+  const n = (v: unknown) => (txt(v) ? toCents(v) : 0); const has = (v: unknown) => !!txt(v) && toCents(v) !== 0;
+  let fixed = 0;
+  for (let i = 2; i < rows.length; i++) {
+    const prev = rows[i - 1], cur = rows[i], next = rows[i + 1];
+    if (!has(prev[iS]) || !has(cur[iS])) continue;
+    const p = n(prev[iS]), d = n(cur[iD]), r = n(cur[iR]), sal = n(cur[iS]);
+    if (Math.abs(p + d - r - sal) < 1) continue;
+    const nextOk = !!next && has(next[iS]) && Math.abs(sal + n(next[iD]) - n(next[iR]) - n(next[iS])) < 1;
+    // "parecido": mismo número de cifras y a lo más 2 distintas (típico error de OCR: 2015 → 2075)
+    const alike = (a: number, b: number) => { const x = String(a), y = String(b); return x.length === y.length && [...x].filter((c, k) => c !== y[k]).length <= 2; };
+    const set = (col: number, cents: number) => { cur[col] = (cents / 100).toFixed(2); fixed++; };
+    if (d && !r) { const v = sal - p; if (v > 0 && (nextOk || alike(v, d))) set(iD, v); }
+    else if (r && !d) { const v = p - sal; if (v > 0 && (nextOk || alike(v, r))) set(iR, v); }
+    else if (!d && !r) { if (sal > p) set(iD, sal - p); else set(iR, p - sal); }   // el monto no se leyó
+  }
+  return fixed;
+}
+
+/** Estados de cuenta tipo Santander: la descripción trae varias líneas (HORA, REF, CONCEPTO, DEL CLIENTE…).
+ *  Saca la hora y la referencia, y deja una descripción corta: "SPEI · cliente · concepto". */
+export function tidyBankRow(p: Parsed): Parsed {
+  const d = p.description.replace(/\s+/g, ' ');
+  const hora = d.match(/HORA\s+(\d{1,2}):(\d{2})/i); const ref = d.match(/\bREF\.?\s+(\w+)/i);
+  const concepto = d.match(/CONCEPTO\s+(.+?)(?=\s+RFC\s*[A-Z0-9]|\s+REF\b|\s+CLAVE\b|$)/i); const cliente = d.match(/DEL CLIENTE\s+(.+?)(?=\s+CLAVE\b|\s+REF\b|\s+CONCEPTO\b|\s+RFC\b|$)/i);
+  if (!hora && !concepto && !cliente) return { ...p, description: d.slice(0, 300) };
+  const head = d.split(/\s+HORA\s+/i)[0].replace(/^ABONO TRANSFERENCIA SPE\w$/i, 'SPEI recibido');
+  return { ...p, time: p.time || (hora ? `${hora[1].padStart(2, '0')}:${hora[2]}` : ''), reference: ref ? ref[1] : p.reference,
+    description: [head, cliente?.[1], concepto?.[1]].filter(Boolean).join(' · ').slice(0, 300) };
+}
+
+/** Total de depósitos que trae el resumen del estado de cuenta ("+Depósitos 585,813.39" o "Abonos $37,306.00"), para comparar con lo leído. */
+export function statementDepositTotal(pages: PdfItem[][], tol = 3): number | null {
+  let best: number | null = null;
+  for (const raw of pages) {
+    const lines: PdfItem[][] = [];
+    for (const it of [...raw].sort((a, b) => b.y - a.y || a.x - b.x)) { const l = lines.find(L => Math.abs(L[0].y - it.y) < tol); if (l) l.push(it); else lines.push([it]); }
+    for (const l of lines) {
+      l.sort((a, b) => a.x - b.x);
+      for (let i = 0; i < l.length; i++) {
+        if (!/^\+?\s*(dep[oó]sitos|abonos)$/i.test(l[i].str.trim())) continue;
+        const next = l.slice(i + 1).map(x => amountToken(x.str)).find(Boolean);
+        if (next) { const v = Math.round(Number(next) * 100); if (best === null || v > best) best = v; }
+      }
+    }
+  }
+  return best;
 }
