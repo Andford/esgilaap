@@ -1,3 +1,4 @@
+import { downloadXlsx, stamp } from '../lib/exportXlsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import BankReconcile from './BankReconcile';
 import { PersonLink } from '../lib/person';
@@ -584,7 +585,8 @@ function Debts({ co }: { co: string }) {
       {card}
       <div className="flex flex-wrap items-center gap-3"><input className={field} placeholder="Buscar alumna" value={q} onChange={e => setQ(e.target.value)} />
         <span className="text-sm">{rows.length} alumnas deben <b>{money(total)}</b> hoy (con recargos del día)</span>
-        <button className="ml-auto rounded-lg border px-3 py-2 text-sm print:hidden" onClick={() => window.print()}>Imprimir</button></div>
+        <span className="ml-auto flex gap-2 print:hidden"><button className="rounded-lg border px-3 py-2 text-sm" disabled={!rows.length} onClick={() => exportDebts(list)}>⬇ Exportar a Excel</button>
+          <button className="rounded-lg border px-3 py-2 text-sm" onClick={() => window.print()}>Imprimir</button></span></div>
       <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
         <table className="w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Alumna</th><th className="px-3 py-2">Debe</th><th className="px-3 py-2 text-right">Total hoy</th></tr></thead>
           <tbody>{list.map(r => <tr key={r.id} className="border-t align-top"><td className="px-3 py-1.5 font-medium"><button className="text-left hover:text-brand hover:underline" onClick={() => setOpenId(r.id)}>{r.name}</button></td>
@@ -596,6 +598,24 @@ function Debts({ co }: { co: string }) {
       <p className="text-xs text-slate-500">Cuenta las mensualidades desde el mes en que se empezó a cobrar en este sistema (Cobranza → Reglas). En rojo, meses vencidos.</p>
     </div>
   );
+}
+
+/** Adeudos a Excel: hoja con una alumna por renglón (con teléfono del tutor) y hoja con cada concepto. */
+async function exportDebts(list: { id: string; name: string; items: OwedItem[] }[]) {
+  const ids = list.map(r => r.id); const info = new Map<string, { evo_id: string | null; guardian_name: string | null; guardian_phone: string | null; phone: string | null }>();
+  for (let i = 0; i < ids.length; i += 300) {
+    const r = await supabase.from('students').select('id,evo_id,guardian_name,guardian_phone,phone').in('id', ids.slice(i, i + 300));
+    for (const x of (r.data ?? []) as { id: string; evo_id: string | null; guardian_name: string | null; guardian_phone: string | null; phone: string | null }[]) info.set(x.id, x);
+  }
+  const label = (i: OwedItem) => i.key.startsWith('bal|') ? i.description : i.kind === 'anualidad' ? `Anualidad ${i.year}` : `${i.kind === 'cambio_plan' ? 'Cambio de plan ' : ''}${monthName(i.month!.slice(0, 7))}`;
+  const sum = (it: OwedItem[]) => it.reduce((n, i) => n + i.amount, 0);
+  await downloadXlsx(`Adeudos_${stamp()}`, [
+    { name: 'Adeudos', head: ['Alumna', 'ID EVO', 'Tutor', 'Teléfono del tutor', 'Teléfono', 'Conceptos', 'Vencido', 'Total hoy'],
+      rows: list.map(r => { const x = info.get(r.id); return [r.name, x?.evo_id, x?.guardian_name, x?.guardian_phone, x?.phone, r.items.map(label).join(' · '),
+        { money: sum(r.items.filter(i => i.overdue)) }, { money: sum(r.items) }]; }) },
+    { name: 'Detalle', head: ['Alumna', 'Concepto', 'Base', 'Descuento', 'Recargo', 'Importe', 'Vencido'],
+      rows: list.flatMap(r => r.items.map(i => [r.name, label(i), { money: i.base }, { money: i.discount }, { money: i.surcharge }, { money: i.amount }, i.overdue ? 'Sí' : 'No'])) },
+  ]);
 }
 
 // ---------------------------------------------------------------- Terminales de tarjeta (configuración)

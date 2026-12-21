@@ -191,7 +191,8 @@ module.exports = {
 ]],
 ['h2', 'alumnas-lista-general', 'Lista de alumnas y alta'],
 ['ul', [
-  'Busca por nombre y filtra por estado (activas, bajas, prospectos), grupo o adeudo. Toca un nombre para abrir su ficha.',
+  'Busca por nombre y filtra por lista (Activas, Deudoras, Al corriente, Bajas, Prospectos) y por clase. Toca un nombre para abrir su ficha.',
+  '**⬇ Exportar a Excel** descarga la lista que estás viendo, con los filtros aplicados: datos de contacto, plan, clases, fecha y motivo de baja, etapa del prospecto y, en Deudoras, lo que debe hoy con el detalle. Necesitas permiso de Cobranza, Caja o Alumnas → Configurar.',
   '**+ Nueva** da de alta una alumna o un prospecto. Para un prospecto se puede agendar su **clase muestra** (grupo y fecha). Para doble disciplina o hermanas, se termina en su ficha (se abre al guardar).',
 ]],
 ['h2', 'alumnas-ficha', 'La ficha de la alumna'],
@@ -347,6 +348,7 @@ module.exports = {
 ['ul', [
   'Lista de alumnas con mensualidades pendientes (desde el mes en que se empezó a cobrar en este sistema) y recibos con saldo. En rojo, los meses vencidos.',
   'Toca el nombre para abrir la ficha, o cobra desde ahí.',
+  '**⬇ Exportar a Excel** genera dos hojas: Adeudos (una alumna por renglón con tutor, teléfonos, conceptos, vencido y total) y Detalle (cada mensualidad o recibo con base, descuento, recargo e importe).',
   'En la ficha, **Estado de cuenta** muestra los recibos (clic para ver pagos y abonos) y los cargos pendientes al día, con recargo si ya pasó el día límite.',
 ]],
 ['h2', 'caja-avisos', 'Avisos de pago'],

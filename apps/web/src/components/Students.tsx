@@ -7,6 +7,7 @@ import { parseEvoSheet, type EvoReport } from '@domain/evo';
 import StudentPlans from './StudentPlans';
 import StudentProfile, { Photo, uploadPhoto, GENDERS, SOURCES, type StuFull } from './StudentProfile';
 import { CredentialModal, QrScanner } from './Credential';
+import { downloadXlsx, stamp } from '../lib/exportXlsx';
 import ProspectFunnel from './ProspectFunnel';
 import PeopleImport from './PeopleImport';
 import { Groups } from './Billing';
@@ -440,6 +441,9 @@ function StudentList({ classes, students, enr, onOpen }: { classes: Cls[]; stude
   const [adding, setAdding] = useState(false); const [kind, setKind] = usePersisted<ListKind>('alumnas.lista', 'activas');
   const [q, setQ] = useState(''); const [fClass, setFClass] = useState('');
   const [debts, setDebts] = useState<Record<string, number> | null>(null); const [loadingDebts, setLoadingDebts] = useState(false);
+  const [debtInfo, setDebtInfo] = useState<Record<string, string[]>>({}); const [exporting, setExporting] = useState(false);
+  const { companies, user } = useAuth();
+  const canExport = user?.role === 'director' || can('students', 'configure') || canMoney;
   const [plans, setPlans] = useState<Record<string, string>>({});
   const today = todayMx();
   const cur = useMemo(() => classes.flatMap(c => rosterFor(enr, c.id, today).map(e => ({ ...e, c }))), [classes, enr, today]);
@@ -458,15 +462,17 @@ function StudentList({ classes, students, enr, onOpen }: { classes: Cls[]; stude
     if (!canMoney || debts || !['deudoras', 'cumplidoras'].includes(kind) || !active.length) return;
     setLoadingDebts(true);
     (async () => {
-      const out: Record<string, number> = {};
+      const out: Record<string, number> = {}; const info: Record<string, string[]> = {};
+      const note = (id: string, t: string) => { (info[id] ??= []).push(t); };
       for (const co of [...new Set(active.map(s => s.company_id))]) {
         const ids = active.filter(s => s.company_id === co).map(s => s.id);
         const r = await computeOwed({ company: co, studentIds: ids });
-        for (const it of r.items) out[it.studentId] = (out[it.studentId] ?? 0) + it.amount;
+        for (const it of r.items) { out[it.studentId] = (out[it.studentId] ?? 0) + it.amount; note(it.studentId, `${it.description} ${formatMXN(it.amount)}${it.overdue ? ' (vencido)' : ''}`); }
       }
-      const b = await supabase.from('sale_balances').select('student_id,balance_cents').gt('balance_cents', 0);
-      for (const x of b.data ?? []) if (x.student_id) out[x.student_id] = (out[x.student_id] ?? 0) + Number(x.balance_cents);
-      setDebts(out); setLoadingDebts(false);
+      const b = await supabase.from('sale_balances').select('student_id,balance_cents,folio').gt('balance_cents', 0);
+      for (const x of (b.data ?? []) as { student_id: string | null; balance_cents: number; folio: number }[]) if (x.student_id) {
+        out[x.student_id] = (out[x.student_id] ?? 0) + Number(x.balance_cents); note(x.student_id, `Saldo del recibo F ${x.folio} ${formatMXN(Number(x.balance_cents))}`); }
+      setDebts(out); setDebtInfo(info); setLoadingDebts(false);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, canMoney, students]);
@@ -482,6 +488,20 @@ function StudentList({ classes, students, enr, onOpen }: { classes: Cls[]; stude
       ['cumplidoras', 'Al corriente', debts ? active.filter(s => plans[s.id] && !owes(s.id)).length : null] as [ListKind, string, number | null]] : []),
     ['inactivas', 'Bajas', students.filter(s => !s.is_active && (s.kind ?? 'alumna') === 'alumna').length], ['prospectos', 'Prospectos', students.filter(s => s.kind === 'prospecto' && s.is_active).length]];
   const total = rows.reduce((n, s) => n + (debts?.[s.id] ?? 0), 0);
+  async function exportList() {
+    setExporting(true);
+    const label = lists.find(l => l[0] === kind)?.[1] ?? 'Alumnas';
+    const withDebt = !!debts && ['deudoras', 'cumplidoras', 'activas'].includes(kind);
+    const head = ['Nombre', 'ID EVO', 'Sucursal', 'Estado', 'Edad', 'Nacimiento', 'Plan', 'Clases', 'Mamá/papá o tutor', 'Teléfono del tutor', 'Teléfono', 'Correo',
+      'Inscripción', 'Fecha de baja', 'Motivo de baja', 'Cómo nos conoció', ...(kind === 'prospectos' ? ['Etapa', 'Próximo contacto'] : []), ...(withDebt ? ['Debe hoy', 'Detalle del adeudo'] : [])];
+    const coName = (id: string) => companies.find(c => c.id === id)?.trade_name ?? '';
+    const data = rows.map(s => [s.full_name, s.evo_id, coName(s.company_id), s.kind === 'prospecto' ? 'Prospecto' : s.is_active ? 'Activa' : 'Baja', age(s.birth_date), s.birth_date,
+      plans[s.id] ?? '', cur.filter(e => e.student_id === s.id).map(e => `${e.c.activity} ${e.c.start_time} (${e.weekdays.map(w => WD[w]).join(', ')})`).join(' · '),
+      s.guardian_name, s.guardian_phone, s.phone, s.email, s.enrolled_on, s.withdrawn_on, s.withdrawal_reason, s.source,
+      ...(kind === 'prospectos' ? [s.prospect_stage, s.next_contact_on] : []), ...(withDebt ? [{ money: debts![s.id] ?? 0 }, (debtInfo[s.id] ?? []).join(' · ')] : [])]);
+    await downloadXlsx(`Alumnas_${label.replace(/\s+/g, '_')}_${stamp()}`, [{ name: label, head, rows: data }]);
+    setExporting(false);
+  }
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -495,7 +515,10 @@ function StudentList({ classes, students, enr, onOpen }: { classes: Cls[]; stude
         <select className={field} value={fClass} onChange={e => setFClass(e.target.value)}><option value="">Todas las clases</option>
           {classes.map(c => <option key={c.id} value={c.id}>{c.activity} · {c.start_time}</option>)}</select>
         <span className="text-sm text-slate-500">{rows.length} {kind === 'prospectos' ? 'prospectos' : 'alumnas'}{kind === 'deudoras' && debts ? ` · deben ${formatMXN(total)} hoy` : ''}</span>
-        {['deudoras', 'cumplidoras'].includes(kind) && <button className="ml-auto text-xs text-brand" onClick={() => setDebts(null)}>Recalcular</button>}
+        <span className="ml-auto flex gap-3">
+          {['deudoras', 'cumplidoras'].includes(kind) && <button className="text-xs text-brand" onClick={() => setDebts(null)}>Recalcular</button>}
+          {canExport && <button className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50" disabled={exporting || loadingDebts || !rows.length} onClick={exportList}>⬇ Exportar a Excel ({rows.length})</button>}
+        </span>
       </div>
       {adding && <NewStudent onCreated={st => { setAdding(false); onOpen(st); }} />}
       {loadingDebts && <p className="text-sm text-slate-400">Calculando adeudos de cada alumna…</p>}
